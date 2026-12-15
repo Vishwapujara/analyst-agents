@@ -1,0 +1,310 @@
+# Build plan, step by step
+
+**How we'll work through it:** one phase at a time, in five stages. We move on only when you say so.
+
+1. **Briefing (before the phase):** what the phase is about, why it exists, what you'll learn, and the instincts to build: the questions an experienced engineer asks at this point.
+2. **Your questions:** you ask anything until the phase makes sense *before* writing code.
+3. **Build:** you build the steps. For each step: why it exists → build it → check it works.
+4. **Hit a block → learn:** when something breaks or doesn't make sense, we stop and read the concept that explains it. You ask questions, and I explain until you understand *why* it happened.
+5. **Fix it properly:** fix it using the concept, then write down the debugging story (what broke, why, the fix). These become your interview stories.
+
+At the end of each phase: a short recap of the concepts and the interview angle.
+
+**Timeline:** about **18 weeks at 5–10 hours a week**, from now to around **mid-April 2027**. That still finishes before your Free plan ends (6 months from when you opened the account, so around late April). You can check the exact credit expiry date on the Billing → Credits page. *(One week was added to Phase 2 for the rules layer, and one to Phase 4 for the system design and distributed systems additions.)*
+
+**What this project is for:**
+1. **Built from scratch, end to end:** design → data → build → cloud → deployment → monitoring → scaling, all by you. Frameworks only for well-understood plumbing; the orchestrator, rules, eval runner and breakdown are your own code.
+2. **Learn system design** concepts that the project actually needs.
+3. **Learn cloud (AWS) in depth**, and **distributed systems** in practice.
+
+**How to learn the theory:** build → hit the problem → read the concept that explains it → fix it properly. Each phase has a **Study** line saying what to read then. The **concepts map** at the end lists every concept and where you learn it.
+
+**The order, and why:** design first → data → **everything working locally** (free, and fast to change) → then the cloud, one layer at a time.
+
+**The core design principle:**
+> **Code controls the flow, rules shape and check every step, and LLMs do only the parts that truly need language understanding.**
+
+Every agent is still an LLM, but each one is wrapped like this:
+
+```
+rules (prepare input + choose prompt modules) → LLM agent → rules (check output)
+```
+
+Items marked **[NEW]** were added for the rules layer.
+
+---
+
+## Phase 0: Design (weeks 1–2)
+**Goal:** know *why* every part exists before building any of it.
+
+| Step | What you do | Output |
+|---|---|---|
+| 0.1 | **Requirements:** functional and non-functional | A requirements list |
+| 0.2 | **Estimates:** time per run, model calls, data size, cost per question. **[NEW]** Also estimate how many LLM calls and tokens the rules should save (early exits, smaller prompts, fewer retries) | Rough numbers |
+| 0.3 | **The main flow:** request → plan → data → code → review → report. **[NEW]** Show the rule checks before and after each agent, and where a run can exit early | A flow diagram |
+| 0.4 | **Exercise 1:** break the one-server design, and match each problem to a requirement | The list of components, each with a reason |
+| 0.5 | **Failures, security, cost, monitoring, scaling.** **[NEW]** Plus a **distributed systems** section: every failure mode (lost message, duplicate message, timeout, partial failure, stale read) and how it's handled. Plus a **risks and mitigations** table (e.g. Bedrock throttling, accuracy stalls, credits running out) | One short section each |
+| 0.6 | **Decision records:** why a queue, why DynamoDB, why serverless, why Strands, why this sandbox design, **[NEW]** why rules around LLM agents, **[NEW]** why prompts assembled from modules, **[NEW]** serverless here vs. containers (ECS) in the Incident Pipeline | Eight short decision records |
+| 0.7 | **[NEW] Principles** ("what we hold to"): e.g. *numbers come from code, never the model; every assumption is shown; refuse rather than guess*. Start a **dead ideas** list (rejected options and why) and keep adding to it all project | A short list in `design.md` |
+
+**Done when:** you can explain every box in the architecture diagram, and the requirement that put it there.
+**Concepts:** system design, trade-offs.
+**Study:** the system design interview flow (requirements → estimates → design → deep dives → trade-offs); *DDIA* ch. 1 (reliability, scalability, maintainability).
+
+---
+
+## Phase 1: The data (weeks 2–3)
+**Goal:** clean, well-described data, plus **correct answers to check the agents against**.
+
+| Step | What you do |
+|---|---|
+| 1.1 | Set up the repository: Python with `uv`, `pytest`, and the folder structure (below) |
+| 1.2 | Download Online Retail II and convert it to **Parquet** |
+| 1.3 | Build the 4 tables: `orders`, `order_lines`, `products`, `customers` |
+| 1.4 | **[NEW]** Build a **`sales_lines` view** that already excludes cancellations and non-product rows. The Analyst uses it for sales questions, so it can't forget those rules |
+| 1.5 | Write the **data dictionary**: what each column means, plus the data rules (cancellations, returns, missing customers, non-products). **[NEW]** Keep it **machine-readable** (e.g. YAML): tables, columns, types, rules, and the keywords that point to each rule. The rules layer reads from it (column-existence checks, keyword matching) |
+| 1.6 | Write **data checks**: totals add up, no duplicate invoices, cancellations flagged correctly, **[NEW]** `sales_lines` totals match the filtered base tables |
+| 1.7 | Write the **30 test questions**, and calculate the correct answers **with your own code**. Include tricky ones and ones that can't be answered. **[NEW]** Tag each question with its type(s) (sales, customers, returns, dates, unanswerable), so you can test the question classifier too |
+
+**Done when:** `pytest` passes, and you have 30 tagged questions with verified answers.
+**Concepts:** data modeling, data quality, evaluation design.
+
+---
+
+## Phase 2: Agents, rules and MCP, locally (weeks 3–7)
+**Goal:** the whole system working **on your laptop**.
+
+| Step | What you do |
+|---|---|
+| 2.0 | **[NEW] Model layer (NFR-23):** one interface every agent calls; which provider and model each agent uses is set in **config**, not code. Providers: **Ollama** (laptop, free), **Groq** free tier (fast tests), **OpenRouter** `gpt-oss-120b` (evals, from the $3 credit, **key spending limit $2**, provider pinned), **Bedrock** (cloud phases, AWS credits). Every call records provider, model, tokens and cost. Unit tests use **recorded responses**, never real calls. Check first whether Strands supports these providers; if not, the model layer is your own thin wrapper |
+| 2.1 | **Sandbox MCP server:** runs Python on the data, with time and memory limits, returns output and errors |
+| 2.2 | **Analyst agent** (through the model layer) using the sandbox, including the fix-the-error loop. Get this pair working first. **[NEW]** After-checks: output not empty, values in sane ranges (no negative revenue, percentages 0–100), retry limit. **[NEW] Context budget:** in the fix-the-error loop, send only the **latest** code and error plus a one-line list of earlier errors (no snowballing history); trim sandbox output (last ~10 lines of a traceback; shape + first 20 rows of a result, with the full output saved for the Reviewer and Writer); use **low reasoning effort** on fix calls. **Tell the Analyst the kind of error:** a bug (wrong column, syntax, empty result → fix the code) or too heavy (timeout, out of memory → use a lighter approach, e.g. aggregate first). Measure tokens per call and keep every call under the provider's tokens-per-minute limit. Check with the eval that accuracy holds (tokens and accuracy side by side) |
+| 2.3 | **[NEW] The rules layer:** <br>• **Question classifier** (rules, not an LLM) that tags a question as sales / customers / returns / dates / possibly unanswerable. **Tags combine**, e.g. "which customers spent the most?" is both customers and sales <br>• **Prompt module library:** a base prompt per agent plus modules (sales → "use `sales_lines`"; customers → "exclude and report missing IDs"; dates → "data covers Dec 2009 – Dec 2011"; retry → "previous attempt was rejected because: {reason}") <br>• **Prompt builder** that assembles base + chosen modules <br>• A small framework for **before/after checks** around each agent <br>• Unit tests for all of it |
+| 2.4 | **Catalog-search MCP server** (BM25 over the data dictionary) + the **Retriever** agent. **[NEW]** Before: keyword pre-selection of likely tables. After: every table and column it returns **actually exists** in the dictionary (catches invented columns) |
+| 2.5 | **Planner** agent, and connect it to the others. **[NEW]** Before: **early exit** for clearly unanswerable questions (profit, cost, margin → no cost data), with no LLM call. After: plan has all required fields and uses only definitions from an **approved definitions list** |
+| 2.6 | **Reviewer** agent and the send-back loop. **[NEW]** Automatic checks run **first** (required filters present, result sanity checks), and their results are given to the LLM, which judges only what rules can't (does the code answer the question asked?). Prefer checking **results** over pattern-matching code. Verdict must be valid JSON with a specific reason **and its cause**: an analysis problem goes back to the **Analyst** (fresh context + the reason); a plan problem goes back to the **Planner**. Both count toward the same 2-send-back limit |
+| 2.7 | **Storage MCP server** (a local folder for now) + the **Writer** agent. **[NEW]** The report is a **fixed template** filled in by code (table, chart, code, assumptions, limitations). The LLM writes only the 1–2 sentence answer. After: **number check:** every number in the text must appear in the sandbox output |
+| 2.8 | **The orchestrator in plain Python:** passes outputs between agents, handles the send-back loop, updates status. **Limits on every run:** maximum steps, tokens and time |
+| 2.9 | **Local tracing:** OpenTelemetry traces viewed in **Jaeger** (running in Docker). You see every step's timing before any cloud is involved. **[NEW]** Each trace records the question tags, the prompt modules used, and every rule check (pass/fail) |
+| 2.10 | **An evaluation runner:** runs all 30 questions and scores accuracy, time and cost. **[NEW]** Also run it **with the rules turned off** and compare. That gives you real numbers for what the rules save and how much they improve accuracy |
+| 2.11 | **[NEW] Per-agent tests:** test one agent at a time, using **saved inputs** (the previous agents' outputs from a good run, i.e. the checkpoints) and checks on its output: Planner → right metric, filters and definitions; Retriever → the expected tables and columns; Analyst → result matches the gold answer; Reviewer → **rejects deliberately broken analyses** (e.g. cancellations left in) and accepts good ones; Writer → every number matches its input, all sections present. **Record and replay:** each full eval saves every agent's input and output per question as the **baseline**. To test a changed agent, replay the previous agent's saved output into it. **Score against the gold answers, not the old output** (different isn't better); compare with the old output only to spot regressions, by meaning (numbers, columns, verdict), not wording. A new output replaces the baseline only if it's at least as correct. **When an agent's baseline changes, rerun the tests of every agent after it**, because their saved inputs are now out of date. Replay covers only the paths that were recorded, so loops (fix-the-error, send-back) are still tested by the full eval. **Which tests run when:** one agent's prompt changed → that agent's tests (~30 calls) **plus the 5-question smoke test end to end** (catches changes that break the agents after it); several agents, rules or the model changed → the full eval |
+
+**Done when:** most test questions are answered correctly on your laptop, you can open any run's trace, and you have a with-rules vs. without-rules comparison.
+**Concepts:** agents, MCP, tool design, guardrails, prompt assembly, tracing, evaluation.
+**Credentials on your laptop:** model-provider keys (OpenRouter, Groq) go in a local `.env` file that's **in `.gitignore`**, never in code. Use **short-lived credentials** for Bedrock (the console-sign-in option you saw when creating `vishwa-admin`), **not** permanent access keys.
+
+---
+
+## Phase 3: Cloud foundations with Terraform (weeks 7–8)
+**Goal:** the base AWS resources, all created from code.
+
+| Step | What you do |
+|---|---|
+| 3.0 | **[NEW] AWS Budgets:** a monthly budget with email alerts at 50% and 80%. First, so nothing can quietly use up your credits |
+| 3.1 | Install Terraform. Create the **bucket that holds Terraform's state**. **[NEW]** Structure it for **two environments (dev and prod)** from the same code |
+| 3.2 | **S3:** a data bucket (upload the Parquet tables, the `sales_lines` view and the dictionary) and a reports bucket. Block Public Access on, encryption on (**[NEW]** learn the difference between S3-managed keys and **KMS** keys, and pick one in a decision record) |
+| 3.3 | **DynamoDB:** a `runs` table (status, steps, costs, **[NEW]** question tags, prompt modules used, rule-check results), on-demand. **[NEW]** Design the keys from **access patterns** first: "get a run by ID", "list recent runs", "find the cached result for a question". Write the patterns down, then choose the partition and sort keys |
+| 3.4 | **IAM roles,** one per component, with only the permissions it needs. Write them down before creating them. **[NEW]** Store the model provider's API key in **SSM Parameter Store** (SecureString, free) and let only the orchestrator's role read it |
+| 3.5 | Practice **`terraform destroy`** and **`apply`**, so you trust that you can rebuild everything |
+
+**Done when:** one command creates it all (in dev or prod), one command removes it all, and a budget alert is set.
+**Concepts:** infrastructure as code, IAM, S3, KMS, DynamoDB data modeling, environments, cost control.
+**Study:** *DDIA* ch. 6 (partitioning: why key choice decides how load spreads, and hot partitions); the DynamoDB docs on single-table design and access patterns.
+
+---
+
+## Phase 4: The serverless pipeline (weeks 8–11)
+**Goal:** submit a question in the cloud and get a report back, and handle the failures a distributed system has.
+
+**[NEW] Before you start (a few hours):** the distributed systems fundamentals: partial failure, unreliable networks, "you can't tell slow from dead", retries + idempotency, consistency vs. availability. This is what makes every setting in this phase make sense.
+
+| Step | What you do |
+|---|---|
+| 4.1 | **SQS queue + dead-letter queue.** **[NEW]** Set a **maximum receive count** (e.g. 3): a message that fails that many times moves to the dead-letter queue instead of looping forever (a **poison message**). Learn how to inspect the DLQ and **redrive** a message after fixing the bug |
+| 4.2 | **Submit Lambda + API Gateway:** creates the run record, sends a message to the queue, returns the run ID. **[NEW]** Runs the cheap input rules (e.g. the unanswerable-question check) so obvious cases return straight away without queueing |
+| 4.3 | **Orchestrator Lambda:** takes messages from the queue and runs the agents (MCP servers still local, or packaged in for now). The rules layer and prompt modules are packaged with it |
+| 4.4 | **Status endpoint:** `GET /runs/{id}` reads from DynamoDB |
+| 4.5 | **Report link:** a presigned URL for the report in S3 |
+| 4.6 | **Reliability settings:** the queue's visibility timeout longer than the Lambda timeout, retries with backoff **and jitter**, **idempotency** (a run is never processed twice). **[NEW]** Implement idempotency with a **DynamoDB conditional write** that "claims" the run: only the first worker succeeds. Write down the guarantee: *at-least-once delivery + idempotent processing = effectively exactly-once*. **[NEW]** The claim is a **lease** that expires, so a crashed worker's run can be taken over. Check "already done?" first, and mark a run done **before** deleting its message |
+| 4.6b | **[NEW] Temporary vs. permanent errors:** catch errors in the worker. **Temporary** (throttling, timeouts) → let SQS redeliver. **Permanent** (bug, bad data, run limit reached) → mark the run failed with a reason and delete the message straight away, because retrying would fail the same way. Only real crashes (Lambda timeout, out of memory) rely on redelivery |
+| 4.6c | **[NEW] Checkpoints:** save each stage's output (plan, retrieval, analysis) with the run, or in S3 if large. A retried run **resumes from the last finished stage** instead of repeating paid model calls. Measure what a retry costs with and without checkpoints |
+| 4.6d | **[NEW] Heartbeats and a sweeper:** Lambda requires the queue's visibility timeout to be **at least the function timeout** (~12 min here), so SQS alone would take ~12 min to notice a crash. Instead, keep the **lease in DynamoDB**: the working worker renews it every ~60 s (lease length 2 min). A small **sweeper** Lambda, run every minute by an EventBridge schedule, finds runs whose lease has expired and **sends a new message** for them; the claim and fencing token stop the old message from causing a duplicate. Count attempts in the **run record** (max 3 → failed + alarm), because a new message resets SQS's receive count. Result: a crashed run is picked up within ~2–3 minutes, and a slow-but-alive worker is never duplicated |
+| 4.7 | **[NEW] Run state machine:** queued → planning → … → done / failed / can't answer. Only valid transitions are allowed, enforced with conditional writes. **Optimistic locking** (a version number on the record) so two writers can't overwrite each other's updates |
+| 4.8 | **[NEW] Consistency choice:** status reads are eventually consistent by default. Decide where a **strongly consistent read** is worth paying for, and write it down |
+| 4.9 | **[NEW] Caching:** the same question (normalized) on the same data version returns the stored result, with an expiry. Key = hash of question + data version + **release version** (code, prompts, model), so a new release never serves an old, possibly wrong answer. Measure the cache hit rate |
+| 4.10 | **[NEW] Protect the API:** an **API key** (or IAM-signed requests) and a **usage plan** with rate limits (requests per second and per day) |
+| 4.10b | **[NEW] Design for two versions at once:** put a `schema_version` in every queue message and run record. Readers **ignore fields they don't know** and handle **missing fields** (tolerant readers). Tag every run with its **release version**: code version, prompt version and model ID. This prepares for Phase 7, when old and new versions run side by side |
+| 4.11 | **[NEW] Break it on purpose:** (a) send the same message twice → processed once; (b) kill the orchestrator mid-run → the run is retried or ends in the dead-letter queue, never stuck; (c) try to give the queue a visibility timeout *shorter* than the Lambda timeout → AWS refuses to create the trigger; work out what double processing that rule prevents, and why it makes the sweeper in 4.6d necessary; (d) make Bedrock throttle → backoff and jitter recover; **[NEW]** (e) a **poison message** that crashes every worker at the same point → stops after the maximum receive count, lands in the DLQ, run marked failed, alarm sent; (f) crash after the Analyst stage → the retry **resumes from the checkpoint** and repeats no earlier model calls; (g) crash with heartbeats on → the run is picked up again within ~2 minutes. Write each one up as a debugging story |
+
+**Done when:** `curl` submits a question and gets back a report link a few minutes later, and all four failure tests behave correctly.
+**Concepts:** serverless, asynchronous processing, queues, idempotency, leases, timeouts, heartbeats, poison messages and dead-letter queues, temporary vs. permanent errors, checkpointing, state machines, optimistic concurrency, consistency models, caching, rate limiting, authentication, failure testing.
+**Study:** *DDIA* ch. 8 (unreliable networks, timeouts, faults), ch. 5 (replication and replication lag), first half of ch. 9 (consistency guarantees); the SQS docs on visibility timeout and at-least-once delivery.
+
+---
+
+## Phase 5: MCP servers in the cloud, plus networking (weeks 11–13)
+**Goal:** each tool running as its own service, with the sandbox properly isolated.
+
+| Step | What you do |
+|---|---|
+| 5.1 | Deploy the **catalog-search** and **storage** MCP servers as Lambdas (stateless Streamable HTTP), accepting **only IAM-signed requests** |
+| 5.2 | **The sandbox's network isolation,** where Concept 4 gets used: put the sandbox Lambda in a **private subnet with no NAT gateway**, so it has **no internet access**. Give it an **S3 gateway endpoint** (free) so it can still read the data. **[NEW]** Package the sandbox as a **Lambda container image** (pandas and friends exceed the zip size limit): learn the image size limits, ECR, and how image size affects **cold starts** |
+| 5.3 | Point the agents at the cloud MCP servers. **[NEW]** Make sure the **trace context** travels with every MCP request, so sandbox spans appear inside the run's trace |
+| 5.4 | **Test the isolation:** have the sandbox try to reach a website. It **must fail** |
+| 5.5 | **[NEW] Measure cold starts:** time the sandbox's first run vs. warm runs. This feeds the breakdown in Phase 6 and the bottleneck work in Phase 8 |
+
+**Done when:** the agents use all three cloud tools, the sandbox provably can't reach the internet, and you know its cold-start cost.
+**Concepts:** VPCs, private subnets, endpoints, least privilege, MCP transport and authentication, container images, cold starts, context propagation.
+**Study:** AWS VPC basics (subnets, route tables, NAT vs. endpoints); Lambda execution environments and cold starts.
+
+---
+
+## Phase 6: Monitoring, AgentWatch-style (weeks 13–15)
+**Goal:** for any run, show **where its time and cost went**, and get alerts when something goes wrong.
+
+| Step | What you do |
+|---|---|
+| 6.1 | Send OpenTelemetry traces from every Lambda to **X-Ray/CloudWatch** |
+| 6.2 | **Structured logs** with the run ID and step ID on every line |
+| 6.3 | **The working-vs-waiting breakdown:** after each run, calculate the shares (queue, model inference, sandbox startup, sandbox work, retrieval, **[NEW]** rule checks) and save them with the run |
+| 6.4 | **A few key metrics:** success rate, p95 time, cost per run, throttles, **[NEW]** early exits and rule-check failures by check. Kept to a small number to stay within the free allowance |
+| 6.5 | **A dashboard + alarms** (failed runs, anything in the dead-letter queue, rising cost) → an email |
+| 6.6 | **A nightly evaluation** with EventBridge Scheduler, tracking accuracy over time |
+
+**Done when:** one trace shows a run's full breakdown, and you've received a test alarm by email.
+**Concepts:** observability, service level objectives, alerting, measuring quality.
+**Study:** "metrics tell you something is wrong, traces tell you where, logs tell you why"; SLOs and error budgets (the Google SRE book, the SLO chapter); *DDIA* ch. 8, the section on clocks (why timestamps across machines can't be fully trusted).
+
+---
+
+## Phase 7: CI/CD (weeks 15–16)
+**Goal:** every change is tested and deployed automatically.
+
+| Step | What you do |
+|---|---|
+| 7.1 | GitHub Actions: tests and linting on every pull request, **[NEW]** including the rules and prompt-builder unit tests |
+| 7.2 | An **OIDC role**, so GitHub can deploy without stored AWS keys |
+| 7.3 | `terraform plan` shown on pull requests, `apply` on merge |
+| 7.4 | **The accuracy check:** a deploy is blocked if test-set accuracy drops. **[NEW]** It runs on any change to prompts, prompt modules or rules too, not just code. **Tiered (NFR-22):** one agent changed → that agent's tests + the 5-question smoke test; several agents, rules or the model changed → the full eval; the full eval also runs weekly, only if something changed |
+| 7.5 | **[NEW] Dev → prod promotion:** merges deploy to dev first; prod gets the same build only after dev passes |
+| 7.6 | **[NEW] Gradual rollout with Lambda aliases:** send a small share of traffic to the new version, watch errors, then shift fully, or **roll back automatically** if errors rise |
+
+| 7.7 | **[NEW] A data change across releases (expand → migrate → contract):** rename a field in the run record over **three releases**, with a canary each time. (1) Expand: write both the old and new field. (2) Migrate: read the new one. (3) Contract: stop writing the old one. First, **try it the wrong way in dev** (rename in one release, run a canary) and watch the old version break on new records. Then do it properly. Write it up as a debugging story |
+| 7.8 | **[NEW] Release in the middle of a run:** start several runs, release a new version while they're in progress, and check every run finishes correctly. Then roll back mid-run and check again |
+
+**Done when:** a merge deploys by itself, a deliberately bad prompt change gets blocked, a deliberately broken version is rolled back automatically, and a field rename survives a canary and a rollback.
+**Concepts:** CI/CD, OIDC, safe deployments, environments, canary releases, rollback, backward compatibility, expand → contract changes, versioned messages.
+**Study:** *DDIA* ch. 4 (encoding and evolution: backward and forward compatibility, schema changes while old and new code run together); blue/green vs. canary vs. rolling releases.
+
+---
+
+## Phase 8: Scale and harden (weeks 16–17)
+**Goal:** find the limits and fix them, with numbers.
+
+| Step | What you do |
+|---|---|
+| 8.1 | **Load test:** 50 questions submitted at once |
+| 8.2 | Use **your own breakdown** to find the first bottleneck (likely model throttling or sandbox startups) |
+| 8.3 | Fix it, for example with backoff and jitter, concurrency limits, or caching the search index, and **measure again**. **[NEW]** Use **reserved concurrency** on the orchestrator as a throttle that protects Bedrock: the queue absorbs the excess (backpressure) |
+| 8.4 | A security review: roles, sandbox, secrets, public access |
+| 8.5 | A cost report: cost per question, and what drives it. **[NEW]** Include what the rules saved (from the with/without comparison) and what the cache saved |
+| 8.6 | Write up the **scaling design** for 10× and 100× (on paper). **[NEW]** Include: DynamoDB key design under load (hot partitions), Bedrock quotas, sandbox concurrency, what you'd move from Lambda to containers and why |
+
+**Done when:** you have **before-and-after numbers** for p95 time, success rate and cost.
+**Concepts:** reliability, backpressure, cost optimization, designing for growth.
+**Study:** *DDIA* ch. 11 (the messaging parts); queueing basics (why latency explodes as utilization nears 100%).
+
+---
+
+## Phase 9: Write-up and interview prep (week 18)
+| Step | What you do |
+|---|---|
+| 9.1 | A README with the architecture diagram, the decision records and the results, **[NEW]** including the with-rules vs. without-rules numbers |
+| 9.2 | A short demo video |
+| 9.3 | A 2-minute walkthrough of the system, plus the debugging stories you collected |
+| 9.4 | **Shut down** or reduce everything before your credits end |
+
+---
+
+## Repository layout
+
+```
+analyst-agents/
+├── docs/            design.md, decisions/ (the decision records)
+├── data/            scripts to download, convert and check the data (not the data itself), the sales_lines view
+├── evals/           the 30 tagged questions, correct answers, the evaluation runner
+├── agents/          planner, retriever, analyst, reviewer, writer
+├── rules/           [NEW] question classifier, before/after checks, number check
+├── prompts/         [NEW] base prompts per agent, prompt modules, prompt builder
+├── orchestrator/    [NEW] the plain-Python flow control and run limits
+├── mcp_servers/     catalog/, sandbox/, storage/
+├── services/        submit, orchestrator, status (the Lambda code)
+├── observability/   tracing setup, breakdown calculation, dashboards
+├── infra/           Terraform
+└── .github/         CI/CD workflows
+```
+
+---
+
+## Concepts map
+
+Use this as a study and interview checklist. **"Learned in"** is where you meet the concept in practice.
+
+### System design
+| Concept | Learned in |
+|---|---|
+| Requirements, estimates, trade-offs, decision records | 0.1–0.7 |
+| Data modeling | 1.3–1.4, 3.3 |
+| Asynchronous processing, queues, decoupling | 4.1–4.3 |
+| Polling vs. push for status | 4.4 |
+| Caching | 4.9 |
+| Rate limiting, authentication | 4.10 |
+| Least privilege, isolation | 3.4, 5.1–5.4 |
+| Observability: traces, metrics, logs, SLOs | 2.9, Phase 6 |
+| Evaluation of AI systems, quality gates | 1.7, 2.10, 6.6, 7.4 |
+| Guardrails around LLMs | 2.3–2.7 |
+| Safe deployment: environments, canaries, rollback | 3.1, 7.5–7.6 |
+| Designing for two versions at once: backward compatibility, versioned messages, expand → contract | 4.10b, 7.7–7.8 |
+| Backpressure, bottlenecks, scaling to 10× / 100× | Phase 8 |
+| Cost as a design constraint | 0.2, 3.0, 8.5 |
+
+### Distributed systems
+| Concept | Learned in |
+|---|---|
+| Partial failure | 4.11 |
+| Unreliable networks; slow vs. dead | 4.6, 4.11 |
+| At-least-once delivery, idempotency, effectively exactly-once | 4.6 |
+| Timeouts and how they interact | 4.6, 4.11 |
+| Retries, backoff, jitter | 4.6, 8.3 |
+| Temporary vs. permanent errors (when retrying helps) | 4.6b, 4.11 |
+| Checkpointing and resuming work | 4.6c, 4.11 |
+| Leases and heartbeats (detecting crashed workers) | 4.6, 4.6d, 4.11 |
+| State machines across services | 4.7 |
+| Optimistic concurrency control | 4.7 |
+| Consistency models (eventual vs. strong) | 4.8 |
+| Failure isolation: poison messages, dead-letter queues, redrive | 4.1, 4.11, 6.5 |
+| Context propagation | 2.9, 5.3 |
+| Partitioning, hot partitions | 3.3, 8.6 |
+| Backpressure | 8.3 |
+| *Not covered here (later deep dive):* consensus (Raft), replication you manage, distributed transactions, logical clocks | — |
+
+### AWS
+| Service / topic | Learned in |
+|---|---|
+| IAM, roles, least privilege, OIDC | 3.4, 7.2 |
+| S3, Block Public Access, encryption, KMS, presigned URLs | 3.2, 4.5 |
+| DynamoDB: keys, conditional writes, consistency, on-demand | 3.3, 4.6–4.8 |
+| Lambda: timeouts, concurrency, container images, cold starts, aliases | 4.2–4.3, 5.2, 5.5, 7.6, 8.3 |
+| API Gateway: API keys, usage plans | 4.2, 4.10 |
+| SQS: visibility timeout, dead-letter queues | 4.1, 4.6 |
+| VPC: private subnets, route tables, gateway endpoints, no NAT | 5.2 |
+| ECR | 5.2 |
+| Model providers (Ollama, Groq, OpenRouter, Bedrock): config-based model layer, quotas, throttling | 2.0, 8.2 |
+| CloudWatch, X-Ray, alarms, dashboards | Phase 6 |
+| EventBridge Scheduler | 6.6 |
+| AWS Budgets | 3.0 |
+| Terraform: state, environments, destroy/apply | Phase 3 |
+
+---
+
+**First step: 0.1, requirements.** Write down a few **functional** ones (what it does) and a few **non-functional** ones (how well), in your own words. The detailed project explanation has most of them in it. **[NEW]** Include at least one requirement about cost and one about hallucination, since those are what the rules layer is for. Send them over and we'll refine them together.

@@ -1,0 +1,21 @@
+# Data is downloaded and built, never committed
+data/raw/
+data/parquet/
+
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets (model-provider keys go here, never in code)
+.env
+.env.*
+
+# macOS
+.DS_Store
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
