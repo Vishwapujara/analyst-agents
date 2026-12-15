@@ -12,8 +12,10 @@ Cleaning decisions (each one is a data rule; see the notes in each function):
    (bad debt), no prefix = sale.
 3. Some stock codes are not products (postage, fees, vouchers, manual
    adjustments, tests). They are listed in NON_PRODUCT_CODES.
-4. Exact duplicate lines inside one sheet are kept (the source records them
-   as separate lines) but flagged with is_exact_duplicate.
+4. Exact duplicate lines (every column the same as an earlier line: same
+   invoice, product, quantity, price, customer and minute) are removed:
+   11,812 lines, 0.29% of revenue. Most likely the same entry recorded twice;
+   counting them would inflate revenue. The originals stay in the raw file.
 
 Run: uv run python -m data.build_tables
 """
@@ -71,8 +73,17 @@ def invoice_type(invoice: str) -> str:
     return "sale"
 
 
+CONTENT_COLUMNS = ["invoice", "stock_code", "description", "quantity",
+                   "invoice_date", "unit_price", "customer_id", "country"]
+
+
+def drop_exact_duplicates(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep the first of any lines that are identical in every column."""
+    return df.drop_duplicates(CONTENT_COLUMNS, keep="first").reset_index(drop=True)
+
+
 def load_raw() -> pd.DataFrame:
-    """Raw rows with the sheet overlap removed and snake_case names."""
+    """Raw rows with the sheet overlap and exact duplicates removed, snake_case names."""
     raw = pd.read_parquet(RAW_PARQUET)
     overlap = (raw["source_sheet"] == SHEET_2) & (raw["InvoiceDate"] < SHEET_2_REAL_START)
     df = raw.loc[~overlap].reset_index(drop=True)
@@ -88,19 +99,16 @@ def load_raw() -> pd.DataFrame:
             "Country": "country",
         }
     )
-    return df
+    return drop_exact_duplicates(df)
 
 
 def build_order_lines(df: pd.DataFrame) -> pd.DataFrame:
     lines = df.copy()
     lines.insert(0, "line_id", range(1, len(lines) + 1))
     lines["line_amount"] = lines["quantity"] * lines["unit_price"]
-    content = ["invoice", "stock_code", "description", "quantity",
-               "invoice_date", "unit_price", "customer_id", "country"]
-    lines["is_exact_duplicate"] = lines.duplicated(content, keep="first")
     return lines[[
         "line_id", "invoice", "stock_code", "description", "quantity",
-        "unit_price", "line_amount", "is_exact_duplicate",
+        "unit_price", "line_amount",
         "source_sheet", "source_row",
     ]]
 

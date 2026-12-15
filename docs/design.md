@@ -414,6 +414,25 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - One free tier only: its daily limits can't run the eval (Groq ≈ 5 runs a day).
 - **Consequences:** results can differ between providers, so evals pin one provider and model. API keys must be stored safely (`.env` locally, SSM Parameter Store in AWS).
 
+### ADR-10: "Revenue" means net, and reports show the breakdown *(Phase 1, Dec 15, 2026)*
+
+- **Context:** when an order is cancelled, the data keeps the original sale and adds a separate C-invoice. Example: 80,995 × PAPER CRAFT, LITTLE BIRDIE sold at 09:15 on 9 Dec 2011 and cancelled at 09:27. Gross figures count it: it ranks the product #4 by revenue and puts its buyer in the top 10 customers. In accounting (IFRS 15 / ASC 606) and in normal business use, plain "revenue" means **net** of returns; "gross sales" is asked for explicitly.
+- **Decision:** **revenue = gross sales − returns**, with the same filters on both. Every revenue answer shows the breakdown (gross sales, returns, net revenue); rankings are by net. Gross only when asked ("gross", "before returns"). A second view, **`return_lines`**, holds returned product lines with positive amounts, so net = `sales_lines` − `return_lines` and the Analyst can't get the returns rule wrong.
+- **Alternatives:**
+  - Gross by default: simplest (one table), but not what "revenue" means, and cancelled orders distort rankings.
+  - Net only, no breakdown: correct, but hides how the number was reached (principle: every assumption is shown).
+- **Consequences:** every revenue question needs two tables, so the Analyst's prompt module must say so (dictionary rule `revenue_is_net`). Returns are dated when they happen, not when the original sale was made (the data doesn't link them), so a period's net revenue can include returns of earlier sales; reports say so.
+
+### Phase 1 data decisions *(Dec 15, 2026)*
+
+| Decision | Choice | Why | Effect on the gold answers |
+|---|---|---|---|
+| Sheet overlap (1–9 Dec 2010, 22,523 rows in both Excel sheets) | **removed** (keep sheet 1's copy) | verified identical; counting twice inflates Dec 2010 | — |
+| Exact duplicate lines (11,812: same invoice, product, quantity, price, customer and minute) | **removed** | most likely the same entry recorded twice; inflated revenue is worse than slightly low | revenue −0.16 to −0.45%; no ranking or count changed |
+| Price-0 product lines on sale invoices (2,572) | **excluded** from `sales_lines` | mostly stock notes ("check", "found"); 1,842 invoices have nothing else | including them adds ~5% fake orders, −4.5% AOV |
+| Negative quantities on sale invoices (3,457) | **not returns** (stock write-offs) | all have price 0 and no customer | returns = C-invoice product lines only |
+| Revenue | **net**, with breakdown (ADR-10) | accounting and business standard | 2 rankings fixed (q09, q17) |
+
 ---
 
 ## 0.7 Principles and dead ideas

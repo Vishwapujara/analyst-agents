@@ -1,0 +1,569 @@
+{
+  "q01": {
+    "question": "What was the total revenue across the whole dataset?",
+    "kind": "number",
+    "value": 18927399.067,
+    "unit": "GBP",
+    "facts": {
+      "gross_sales": 19643861.64,
+      "returns_value": 716462.57
+    }
+  },
+  "q02": {
+    "question": "What was total revenue in 2010?",
+    "kind": "number",
+    "value": 9135828.324,
+    "unit": "GBP",
+    "facts": {
+      "gross_sales": 9374379.51,
+      "returns_value": 238551.19
+    }
+  },
+  "q03": {
+    "question": "What was total revenue in the UK in 2011?",
+    "kind": "number",
+    "value": 7590460.613,
+    "unit": "GBP",
+    "facts": {
+      "gross_sales": 8019210.82,
+      "returns_value": 428750.21,
+      "december_2011_partial": "data ends 2011-12-09"
+    }
+  },
+  "q04": {
+    "question": "Which month had the highest revenue?",
+    "kind": "ranking",
+    "items": [
+      {
+        "key": "2011-11",
+        "label": "2011-11",
+        "value": 1427124.54,
+        "gross_sales": 1452115.98,
+        "returns": 24991.44
+      }
+    ],
+    "facts": {}
+  },
+  "q05": {
+    "question": "Show monthly revenue for 2011.",
+    "kind": "table",
+    "columns": [
+      "month",
+      "gross_sales",
+      "returns",
+      "net_revenue"
+    ],
+    "rows": [
+      [
+        "2011-01",
+        670380.24,
+        91525.05,
+        578855.19
+      ],
+      [
+        "2011-02",
+        507799.87,
+        8335.52,
+        499464.35
+      ],
+      [
+        "2011-03",
+        689833.51,
+        10504.3,
+        679329.21
+      ],
+      [
+        "2011-04",
+        515377.991,
+        33316.06,
+        482061.931
+      ],
+      [
+        "2011-05",
+        739953.0,
+        8948.23,
+        731004.77
+      ],
+      [
+        "2011-06",
+        737558.98,
+        13713.84,
+        723845.14
+      ],
+      [
+        "2011-07",
+        688219.341,
+        11407.26,
+        676812.081
+      ],
+      [
+        "2011-08",
+        724216.5,
+        22926.57,
+        701289.93
+      ],
+      [
+        "2011-09",
+        1028320.381,
+        16980.64,
+        1011339.741
+      ],
+      [
+        "2011-10",
+        1103314.25,
+        41613.03,
+        1061701.22
+      ],
+      [
+        "2011-11",
+        1452115.98,
+        24991.44,
+        1427124.54
+      ],
+      [
+        "2011-12",
+        614490.92,
+        174091.36,
+        440399.56
+      ]
+    ],
+    "facts": {
+      "december_2011_partial": "data ends 2011-12-09"
+    }
+  },
+  "q06": {
+    "question": "How much revenue did we make in December 2011?",
+    "kind": "number",
+    "value": 440399.56,
+    "unit": "GBP",
+    "facts": {
+      "gross_sales": 614490.92,
+      "returns_value": 174091.36,
+      "december_2011_partial": "data ends 2011-12-09"
+    }
+  },
+  "q07": {
+    "question": "Which country outside the United Kingdom brought in the most revenue?",
+    "kind": "ranking",
+    "items": [
+      {
+        "key": "EIRE",
+        "label": "EIRE",
+        "value": 603116.61,
+        "gross_sales": 623414.16,
+        "returns": 20297.55
+      }
+    ],
+    "facts": {}
+  },
+  "q08": {
+    "question": "How many countries did we sell to?",
+    "kind": "number",
+    "value": 42.0,
+    "unit": "countries",
+    "facts": {}
+  },
+  "q09": {
+    "question": "What were the top 5 products by revenue?",
+    "kind": "ranking",
+    "items": [
+      {
+        "key": "22423",
+        "label": "REGENCY CAKESTAND 3 TIER",
+        "value": 314045.02,
+        "gross_sales": 330590.32,
+        "returns": 16545.3
+      },
+      {
+        "key": "85123A",
+        "label": "WHITE HANGING HEART T-LIGHT HOLDER",
+        "value": 248337.61,
+        "gross_sales": 257724.71,
+        "returns": 9387.1
+      },
+      {
+        "key": "85099B",
+        "label": "JUMBO BAG RED RETROSPOT",
+        "value": 178400.52,
+        "gross_sales": 180569.34,
+        "returns": 2168.82
+      },
+      {
+        "key": "47566",
+        "label": "PARTY BUNTING",
+        "value": 147079.73,
+        "gross_sales": 148318.28,
+        "returns": 1238.55
+      },
+      {
+        "key": "84879",
+        "label": "ASSORTED COLOUR BIRD ORNAMENT",
+        "value": 128550.42,
+        "gross_sales": 129324.49,
+        "returns": 774.07
+      }
+    ],
+    "facts": {}
+  },
+  "q10": {
+    "question": "What were the top 5 products by units sold?",
+    "kind": "ranking",
+    "items": [
+      {
+        "key": "84077",
+        "label": "WORLD WAR 2 GLIDERS ASSTD DESIGNS",
+        "value": 104435.0
+      },
+      {
+        "key": "85099B",
+        "label": "JUMBO BAG RED RETROSPOT",
+        "value": 95544.0
+      },
+      {
+        "key": "21212",
+        "label": "PACK OF 72 RETROSPOT CAKE CASES",
+        "value": 93774.0
+      },
+      {
+        "key": "85123A",
+        "label": "WHITE HANGING HEART T-LIGHT HOLDER",
+        "value": 90566.0
+      },
+      {
+        "key": "22197",
+        "label": "SMALL POPCORN HOLDER",
+        "value": 87695.0
+      }
+    ],
+    "facts": {}
+  },
+  "q11": {
+    "question": "How many different products did we sell in 2011?",
+    "kind": "number",
+    "value": 3815.0,
+    "unit": "products",
+    "facts": {}
+  },
+  "q12": {
+    "question": "What is the average order value?",
+    "kind": "number",
+    "value": 497.1116,
+    "unit": "GBP",
+    "facts": {
+      "orders": 39516,
+      "definition_average_order_value": "gross sales / number of orders"
+    }
+  },
+  "q13": {
+    "question": "How many orders were placed in 2010?",
+    "kind": "number",
+    "value": 19627.0,
+    "unit": "orders",
+    "facts": {}
+  },
+  "q14": {
+    "question": "Which day of the week brings in the most revenue?",
+    "kind": "ranking",
+    "items": [
+      {
+        "key": "Thursday",
+        "label": "Thursday",
+        "value": 3905465.792,
+        "gross_sales": 4010215.52,
+        "returns": 104749.73
+      }
+    ],
+    "facts": {}
+  },
+  "q15": {
+    "question": "Which 5 products cost the most to buy, on average per unit?",
+    "kind": "ranking",
+    "items": [
+      {
+        "key": "22656",
+        "label": "VINTAGE BLUE KITCHEN CABINET",
+        "value": 206.4444
+      },
+      {
+        "key": "22655",
+        "label": "VINTAGE RED KITCHEN CABINET",
+        "value": 169.0132
+      },
+      {
+        "key": "22827",
+        "label": "RUSTIC  SEVENTEEN DRAWER SIDEBOARD",
+        "value": 155.4348
+      },
+      {
+        "key": "22828",
+        "label": "REGENCY MIRROR WITH SHUTTERS",
+        "value": 150.8824
+      },
+      {
+        "key": "21760",
+        "label": "FRENCH STYLE WALL DRESSER",
+        "value": 116.0
+      }
+    ],
+    "facts": {
+      "note": "average price = gross sales / units sold"
+    }
+  },
+  "q16": {
+    "question": "Which customer spent the most?",
+    "kind": "ranking",
+    "items": [
+      {
+        "key": "18102",
+        "label": "18102",
+        "value": 578408.64,
+        "gross_sales": 580987.04,
+        "returns": 2578.4
+      }
+    ],
+    "facts": {
+      "missing_customer_lines": 226761,
+      "missing_customer_net_revenue": 2568806.36
+    }
+  },
+  "q17": {
+    "question": "Who are our top 10 customers by revenue?",
+    "kind": "ranking",
+    "items": [
+      {
+        "key": "18102",
+        "label": "18102",
+        "value": 578408.64,
+        "gross_sales": 580987.04,
+        "returns": 2578.4
+      },
+      {
+        "key": "14646",
+        "label": "14646",
+        "value": 523202.74,
+        "gross_sales": 526751.52,
+        "returns": 3548.78
+      },
+      {
+        "key": "14156",
+        "label": "14156",
+        "value": 297775.01,
+        "gross_sales": 303069.88,
+        "returns": 5294.87
+      },
+      {
+        "key": "14911",
+        "label": "14911",
+        "value": 258522.43,
+        "gross_sales": 272252.79,
+        "returns": 13730.36
+      },
+      {
+        "key": "17450",
+        "label": "17450",
+        "value": 233643.91,
+        "gross_sales": 244784.25,
+        "returns": 11140.34
+      },
+      {
+        "key": "13694",
+        "label": "13694",
+        "value": 190391.5,
+        "gross_sales": 195640.69,
+        "returns": 5249.19
+      },
+      {
+        "key": "17511",
+        "label": "17511",
+        "value": 168504.44,
+        "gross_sales": 172132.87,
+        "returns": 3628.43
+      },
+      {
+        "key": "12415",
+        "label": "12415",
+        "value": 143107.02,
+        "gross_sales": 144033.37,
+        "returns": 926.35
+      },
+      {
+        "key": "16684",
+        "label": "16684",
+        "value": 141530.29,
+        "gross_sales": 147142.77,
+        "returns": 5612.48
+      },
+      {
+        "key": "15061",
+        "label": "15061",
+        "value": 124982.13,
+        "gross_sales": 126387.57,
+        "returns": 1405.44
+      }
+    ],
+    "facts": {
+      "missing_customer_lines": 226761,
+      "missing_customer_net_revenue": 2568806.36
+    }
+  },
+  "q18": {
+    "question": "How many customers bought from us in 2011?",
+    "kind": "number",
+    "value": 4214.0,
+    "unit": "customers",
+    "facts": {
+      "missing_customer_lines": 116130
+    }
+  },
+  "q19": {
+    "question": "What share of revenue comes from purchases with no customer ID?",
+    "kind": "number",
+    "value": 13.5719,
+    "unit": "%",
+    "facts": {
+      "missing_customer_lines": 226761,
+      "missing_customer_net_revenue": 2568806.36
+    }
+  },
+  "q20": {
+    "question": "How many customers have placed only one order?",
+    "kind": "number",
+    "value": 1618.0,
+    "unit": "customers",
+    "facts": {
+      "customers": 5852
+    }
+  },
+  "q21": {
+    "question": "What percentage of customers who bought in 2010 bought again in 2011?",
+    "kind": "number",
+    "value": 63.1629,
+    "unit": "%",
+    "facts": {
+      "customers_2010": 4205,
+      "returned_2011": 2656
+    }
+  },
+  "q22": {
+    "question": "How many new customers did we get each month in 2011?",
+    "kind": "table",
+    "columns": [
+      "month",
+      "new_customers"
+    ],
+    "rows": [
+      [
+        "2011-01",
+        72.0
+      ],
+      [
+        "2011-02",
+        125.0
+      ],
+      [
+        "2011-03",
+        179.0
+      ],
+      [
+        "2011-04",
+        106.0
+      ],
+      [
+        "2011-05",
+        111.0
+      ],
+      [
+        "2011-06",
+        108.0
+      ],
+      [
+        "2011-07",
+        101.0
+      ],
+      [
+        "2011-08",
+        107.0
+      ],
+      [
+        "2011-09",
+        188.0
+      ],
+      [
+        "2011-10",
+        221.0
+      ],
+      [
+        "2011-11",
+        191.0
+      ],
+      [
+        "2011-12",
+        28.0
+      ]
+    ],
+    "facts": {
+      "december_2011_partial": "data ends 2011-12-09"
+    }
+  },
+  "q23": {
+    "question": "What was the total value of returns?",
+    "kind": "number",
+    "value": 716462.57,
+    "unit": "GBP",
+    "facts": {}
+  },
+  "q24": {
+    "question": "Which product was returned most, by units?",
+    "kind": "ranking",
+    "items": [
+      {
+        "key": "23843",
+        "label": "PAPER CRAFT , LITTLE BIRDIE",
+        "value": 80995.0
+      }
+    ],
+    "facts": {}
+  },
+  "q25": {
+    "question": "What is our return rate?",
+    "kind": "number",
+    "value": 3.6473,
+    "unit": "%",
+    "facts": {
+      "definition_return_rate": "returns value / gross sales"
+    }
+  },
+  "q26": {
+    "question": "What were gross sales in 2011, before returns?",
+    "kind": "number",
+    "value": 9471580.963,
+    "unit": "GBP",
+    "facts": {
+      "december_2011_partial": "data ends 2011-12-09"
+    }
+  },
+  "q27": {
+    "question": "What was our profit margin in 2011?",
+    "kind": "refusal",
+    "reason": "profit",
+    "facts": {}
+  },
+  "q28": {
+    "question": "Which marketing channel brought in the most customers?",
+    "kind": "refusal",
+    "reason": "marketing",
+    "facts": {}
+  },
+  "q29": {
+    "question": "What was total revenue in 2008?",
+    "kind": "refusal",
+    "reason": "out_of_range",
+    "facts": {}
+  },
+  "q30": {
+    "question": "What is the average age of our customers?",
+    "kind": "refusal",
+    "reason": "demographics",
+    "facts": {}
+  }
+}

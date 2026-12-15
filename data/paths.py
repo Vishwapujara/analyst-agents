@@ -10,7 +10,7 @@ ZIP_PATH = RAW_DIR / "online_retail_ii.zip"
 XLSX_PATH = RAW_DIR / "online_retail_II.xlsx"
 RAW_PARQUET = OUT_DIR / "online_retail_raw.parquet"
 
-TABLES = ["orders", "order_lines", "products", "customers", "sales_lines"]
+TABLES = ["orders", "order_lines", "products", "customers", "sales_lines", "return_lines"]
 
 
 def table_path(name: str) -> Path:

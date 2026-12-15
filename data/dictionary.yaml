@@ -1,0 +1,257 @@
+# Data dictionary (step 1.5): the single description of the data.
+#
+# Read by:
+#   - agents (Planner, Retriever via catalog search) to understand the data
+#   - the rules layer (code) to check the agents:
+#       tables/columns -> column-existence check
+#       rules.keywords -> question classifier, prompt modules
+#       unanswerable   -> early exit
+#       definitions    -> the approved definitions list (FR-6)
+# tests/data/test_dictionary.py checks this file against the real Parquet files.
+
+dataset:
+  name: Online Retail II
+  source: https://archive.ics.uci.edu/dataset/502/online+retail+ii
+  description: >-
+    Transactions of a UK-based online retailer of giftware, many of whose
+    customers are wholesalers. Prices are in pounds sterling (GBP).
+  coverage:
+    start: "2009-12-01"
+    end: "2011-12-09"
+    note: >-
+      December 2009 starts on the 1st; December 2011 ends on the 9th, so
+      December 2011 is a partial month. Whole years: 2010 and 2011 (2011
+      missing its last 22 days). There is no data before 2009-12-01.
+  currency: GBP
+
+tables:
+  sales_lines:
+    grain: one row per invoice line that is a real sale of a real product
+    use_for: gross sales, orders, products, customers' purchases; with return_lines for (net) revenue
+    description: >-
+      The table to use for sales questions. Cancellations, bad-debt
+      adjustments, non-product codes, stock write-offs and zero-price lines
+      are already removed. Its revenue column is GROSS (before returns).
+      Defined in data/sales_lines.sql.
+    columns:
+      line_id: {type: int, description: "Line identifier, same as order_lines.line_id"}
+      invoice: {type: text, description: "Invoice number (6 digits); one invoice = one order"}
+      invoice_date: {type: datetime, description: "When the invoice was created (to the minute)"}
+      customer_id:
+        type: int
+        nullable: true
+        description: "Customer identifier. Missing on ~22% of lines (guest/unregistered purchases)"
+      country: {type: text, description: "Customer's country, e.g. 'United Kingdom', 'EIRE', 'Germany'"}
+      stock_code: {type: text, description: "Product code, e.g. '85123A'"}
+      description: {type: text, description: "Product name (the product's standard description)"}
+      quantity: {type: int, description: "Units sold on this line (always > 0)"}
+      unit_price: {type: float, description: "Price per unit in GBP (always > 0)"}
+      revenue: {type: float, description: "quantity * unit_price, in GBP. Gross: returns not subtracted"}
+
+  return_lines:
+    grain: one row per returned product line (a product line on a cancellation invoice)
+    use_for: returns, and net revenue together with sales_lines
+    description: >-
+      Products returned by customers. Quantities and amounts are POSITIVE.
+      Non-products on cancellation invoices and stock write-offs are already
+      removed. Defined in data/return_lines.sql.
+    columns:
+      line_id: {type: int, description: "Line identifier, same as order_lines.line_id"}
+      invoice: {type: text, description: "Cancellation invoice number (starts with 'C')"}
+      invoice_date: {type: datetime, description: "Date of the RETURN, not of the original sale"}
+      customer_id: {type: int, nullable: true, description: "Customer identifier; missing on some returns"}
+      country: {type: text, description: "Customer's country"}
+      stock_code: {type: text, description: "Product code"}
+      description: {type: text, description: "Product name (the product's standard description)"}
+      returned_quantity: {type: int, description: "Units returned (always > 0)"}
+      unit_price: {type: float, description: "Price per unit in GBP"}
+      returns_value: {type: float, description: "returned_quantity * unit_price, in GBP (always > 0)"}
+
+  orders:
+    grain: one row per invoice
+    use_for: invoice types, counting cancellations, joining order_lines to dates/customers/countries
+    columns:
+      invoice: {type: text, unique: true, description: "Invoice number. Prefix 'C' = cancellation, 'A' = adjustment"}
+      invoice_type:
+        type: text
+        values: [sale, cancellation, adjustment]
+        description: "sale = normal order; cancellation = 'C' invoice (cancelled order or return); adjustment = 'A' invoice (bad-debt accounting entry)"
+      invoice_date: {type: datetime, description: "First timestamp on the invoice"}
+      customer_id: {type: int, nullable: true, description: "Customer identifier; missing for guest invoices"}
+      country: {type: text, description: "Customer's country"}
+      line_count: {type: int, description: "Number of lines on the invoice"}
+
+  order_lines:
+    grain: one row per invoice line (every line except the duplicated sheet overlap and exact duplicate lines)
+    use_for: returns, cancellations, write-offs, anything sales_lines excludes
+    columns:
+      line_id: {type: int, unique: true, description: "Line identifier"}
+      invoice: {type: text, description: "Invoice number; join to orders for date, customer, country, type"}
+      stock_code: {type: text, description: "Product or non-product code; join to products"}
+      description: {type: text, nullable: true, description: "Description as typed on this line (may be a note like 'damaged')"}
+      quantity: {type: int, description: "Units; negative on cancellations and stock write-offs"}
+      unit_price: {type: float, description: "Price per unit in GBP; 0 on write-offs, negative on bad-debt adjustments"}
+      line_amount: {type: float, description: "quantity * unit_price, in GBP (negative for cancellations)"}
+      source_sheet: {type: text, description: "Excel sheet the line came from"}
+      source_row: {type: int, description: "Excel row number in that sheet"}
+
+  products:
+    grain: one row per stock code
+    use_for: product names, telling products from postage/fees/etc.
+    columns:
+      stock_code: {type: text, unique: true, description: "Product or non-product code"}
+      description: {type: text, nullable: true, description: "Standard description (most common one on priced lines)"}
+      product_type:
+        type: text
+        values: [product, postage, fee, manual, discount, samples, adjustment, test, voucher, unknown]
+        description: "What the code is. Only 'product' is a real product"
+      is_product: {type: bool, description: "True for real products"}
+      description_count: {type: int, description: "How many different descriptions the code was entered with"}
+
+  customers:
+    grain: one row per customer ID (lines without an ID are not a customer)
+    use_for: customer country, counting customers
+    columns:
+      customer_id: {type: int, unique: true, description: "Customer identifier"}
+      country: {type: text, description: "Country on most of the customer's invoices"}
+      country_count: {type: int, description: "Number of countries the customer appears with (13 have more than 1)"}
+      first_invoice_date: {type: datetime, description: "First invoice of ANY type, including cancellations. For 'new customer' use the first date in sales_lines"}
+      last_invoice_date: {type: datetime, description: "Last invoice of any type"}
+
+# Data rules: each has the keywords that point to it (question classifier,
+# step 2.3) and the text that goes into the Analyst's prompt module.
+rules:
+  use_sales_lines:
+    tag: sales
+    keywords: [revenue, sales, sold, sell, spent, spend, order, orders, units, quantity, bestselling, best-selling, top products, aov, basket]
+    text: >-
+      Use sales_lines for sales questions. It already excludes cancellations,
+      adjustments, non-products, write-offs and zero-price lines; do not
+      re-filter or use order_lines for sales.
+  revenue_is_net:
+    tag: sales
+    keywords: [revenue, sales, earned, made, income, turnover, spent, spend, top, best, most]
+    text: >-
+      "Revenue" means NET revenue: sales_lines.revenue minus
+      return_lines.returns_value, with the same filters (period, country,
+      customer, product) applied to both. Always report the breakdown:
+      gross sales, returns, net revenue. Rank products, customers, countries
+      and periods by net revenue. Give only gross sales when the question
+      asks for gross or "before returns".
+  cancellations:
+    tag: returns
+    keywords: [return, returns, returned, refund, cancel, cancelled, cancellation, net]
+    text: >-
+      Use return_lines for returns: product lines of cancellation invoices
+      (invoice starts with 'C'), with positive quantities and amounts.
+      Negative quantities on 'sale' invoices are stock write-offs, NOT
+      customer returns. A return is dated when it happened, not when the
+      original sale was made; say so when reporting returns by period.
+  cancelled_orders_stay_in_sales:
+    tag: returns
+    keywords: [net, returns, after returns]
+    text: >-
+      When an order is cancelled, the original sale stays in sales_lines and
+      the cancellation appears in return_lines. That is why revenue must be
+      net: e.g. an order of 80,995 units cancelled 12 minutes later nets to 0.
+  missing_customers:
+    tag: customers
+    keywords: [customer, customers, client, clients, buyer, buyers, spent, retention, repeat, loyal, new customers]
+    text: >-
+      About 22% of sales lines have no customer_id. For customer-level answers,
+      exclude them and report how many lines (and how much revenue) were
+      excluded. Never treat missing IDs as one customer.
+  non_products:
+    tag: sales
+    keywords: [product, products, item, items, stock code, bestselling]
+    text: >-
+      Postage (POST, DOT, C2), fees (BANK CHARGES, AMAZONFEE, CRUK), manual
+      entries (M), discounts (D), samples (S), adjustments, tests and gift
+      vouchers are not products (products.is_product = false). sales_lines
+      already excludes them.
+  date_coverage:
+    tag: dates
+    keywords: [year, month, monthly, week, weekly, day, daily, quarter, "2009", "2010", "2011", december, trend, over time, seasonal, when]
+    text: >-
+      Data covers 2009-12-01 to 2011-12-09. December 2011 is a partial month
+      (9 days); say so when it appears. Use invoice_date for all periods.
+  country_names:
+    tag: sales
+    keywords: [uk, britain, england, ireland, usa, america, country, countries]
+    text: >-
+      Country values are spelled out: 'United Kingdom' (not 'UK'), 'EIRE'
+      (Ireland), 'USA', 'RSA' (South Africa). 'Unspecified' is not a country.
+  duplicate_lines:
+    tag: sales
+    keywords: []
+    text: >-
+      11,812 lines that repeated an earlier line exactly (same invoice,
+      product, quantity, price, customer and minute) were removed when the
+      tables were built. Do not de-duplicate again: identical-looking rows
+      left in the tables are not exact repeats.
+
+# Questions the data cannot answer. Used for the early exit (step 2.5): only
+# when the question clearly asks for one of these.
+unanswerable:
+  profit:
+    keywords: [profit, margin, margins, cost of goods, cogs, markup]
+    reason: "The data has selling prices but no costs, so profit and margin can't be calculated."
+    not_when: "'cost' meaning the price a customer pays (e.g. 'which products cost the most') is answerable"
+  marketing:
+    keywords: [marketing, channel, campaign, advertising, ad spend, traffic source, referral]
+    reason: "The data has no information on marketing channels or campaigns."
+  demographics:
+    keywords: [age, gender, income, demographic, demographics]
+    reason: "The data has no customer demographics, only an ID and a country."
+  out_of_range:
+    keywords: []
+    reason: "The data covers 1 Dec 2009 to 9 Dec 2011 only."
+  future:
+    keywords: [forecast, predict, next year, "2012", "2013"]
+    reason: "The data has no future periods; a forecast would be a guess, not an analysis."
+
+# The approved definitions list (FR-6). The Planner may use only these, and
+# the report states the one it used.
+definitions:
+  revenue:
+    formula: "gross_sales - returns_value, with the same filters on both"
+    note: >-
+      Net revenue, as in accounting. The report always shows gross sales,
+      returns and net revenue. Returns count in the period they happened.
+  gross_sales:
+    formula: "sum(sales_lines.revenue)"
+    note: "Before returns. Answer with this only when asked for gross or 'before returns'."
+  units_sold:
+    formula: "sum(sales_lines.quantity) - sum(return_lines.returned_quantity)"
+    note: "Net, like revenue."
+  gross_units_sold:
+    formula: "sum(sales_lines.quantity)"
+  order:
+    formula: "a distinct invoice in sales_lines"
+  order_count:
+    formula: "count(distinct sales_lines.invoice)"
+  average_order_value:
+    formula: "gross_sales / order_count"
+    note: "The value of orders when placed; returns are not subtracted (they are not linked to orders)."
+  customer:
+    formula: "a distinct non-missing customer_id in sales_lines"
+  customer_spend:
+    formula: "revenue (net) per customer_id"
+  new_customer:
+    formula: "a customer counted in the month of their first invoice_date in sales_lines"
+    note: "Customers seen in Dec 2009 may have bought before the data starts."
+  repeat_customer:
+    formula: "a customer with 2 or more orders"
+  retention:
+    formula: "customers with an order in year Y and in year Y+1 / customers with an order in year Y"
+  returns_value:
+    formula: "sum(return_lines.returns_value)"
+    note: "A positive amount."
+  returned_units:
+    formula: "sum(return_lines.returned_quantity)"
+  return_rate:
+    formula: "returns_value / gross_sales"
+  country_count:
+    formula: "count(distinct sales_lines.country) excluding 'Unspecified'"
+  month:
+    formula: "calendar month of invoice_date"

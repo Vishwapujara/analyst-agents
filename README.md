@@ -9,8 +9,9 @@ check the analysis, and return a report. Design: `docs/design.md`; plan:
 ```bash
 brew install uv           # once
 uv sync                   # creates .venv with the pinned dependencies
-uv run python -m data.build   # download + build the Parquet tables (~30 s)
-uv run pytest
+uv run python -m data.build   # download + build the Parquet tables and views (~30 s)
+uv run pytest                 # data checks, dictionary, eval set (81 tests)
+uv run python -m evals.gold   # recompute gold answers (only after data or rule changes)
 ```
 
 ## Data (Phase 1)
@@ -18,7 +19,20 @@ uv run pytest
 | File (`data/parquet/`) | One row per | Notes |
 |---|---|---|
 | `orders` | invoice | `invoice_type`: sale / cancellation (C) / adjustment (A) |
-| `order_lines` | invoice line | `line_amount` = quantity × unit_price; `is_exact_duplicate` flag |
+| `order_lines` | invoice line | `line_amount` = quantity × unit_price; exact duplicate lines removed |
 | `products` | stock code | `is_product` false for postage, fees, vouchers, manual, tests |
 | `customers` | customer ID | main `country`, first/last invoice date |
-| `sales_lines` | real sale of a real product | the view in `data/sales_lines.sql`; use it for sales questions |
+| `sales_lines` | real sale of a real product | view in `data/sales_lines.sql`; `revenue` here is **gross** |
+| `return_lines` | returned product line | view in `data/return_lines.sql`; positive amounts |
+
+**Revenue means net:** `sales_lines.revenue − return_lines.returns_value`, and reports show gross, returns and net (ADR-10).
+
+`data/dictionary.yaml` describes every table, column and data rule, plus the
+unanswerable topics and the approved definitions. Agents read it to understand
+the data; the rules layer reads it to check them.
+
+## Eval set
+
+`evals/questions.yaml`: 30 tagged questions (sales, customers, returns, dates,
+unanswerable), including traps. `evals/gold.py` computes the correct answers
+into `evals/gold_answers.json`; tests recompute the key ones in SQL.
