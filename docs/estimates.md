@@ -17,7 +17,7 @@
 
 | Item | Estimate | Assumption / how I got it | Measured (Phase 1) |
 |---|---|---|---|
-| Rows | 1,067,371 (~1.07 M) | UCI dataset page ("Instances"), checked Dec 14, 2026 | 1,067,371 (525,461 + 541,910 in two sheets) |
+| Rows | 1,067,371 (~1.07 M) | UCI dataset page ("Instances"), checked Dec 14, 2026 | 1,067,371 in the file (525,461 + 541,910 in two sheets), but only **1,044,848 unique**: the sheets overlap on 1–9 Dec 2010, so **22,523 rows** appear twice. Of the unique rows, **11,812** are exact duplicates of an earlier line (removed). Clean rows: **1,033,036**; `sales_lines`: **1,003,357** rows |
 | `sales_lines` in pandas memory | ~280 MB | rows × bytes per value: 4 number columns × 8 bytes ≈ 32 MB; text 55 + 55 + 60 + 80 ≈ 250 MB | **~254 MB** classic text objects; ~212 MB pandas 3 default; **~49 MB** with repeated text as `category` (all rows). ~1.04 M rows after removing cancellations, returns and non-product codes |
 | Extra room the analysis needs | ~280 MB | joins and group-bys can temporarily create a copy as big as the data | (measure peak memory in Phase 2) |
 | Room left in a 1 GB sandbox | ~440 MB | 1,000 − 280 − 280 | ~490 MB with classic text; ~900 MB with `category` |
@@ -42,6 +42,8 @@ Distinct values: Country 43, StockCode 5,305, Description 5,698, Customer ID 5,9
 
 **Lessons from measuring:**
 - The method (rows × bytes per value) landed within ~10% of the measured total.
+- **The row count from the source page was not the real count.** The two Excel sheets overlap on 1–9 Dec 2010: 22,523 rows (1,088 invoices) appear in both, identical. Counting them twice would inflate Dec 2010 revenue. Real unique rows: **1,044,848** (2.1% fewer). Lesson: check a published count against the data before trusting it.
+- **11,812 exact duplicate lines** (same invoice, product, quantity, price and minute as an earlier line); 11,731 of them would have been in `sales_lines` (£57,093, 0.29% of revenue, on 4,333 invoices). **Removed** at build time (Phase 1 decision, Dec 15, 2026): most likely the same entry recorded twice, and inflated revenue is worse than slightly low revenue. Effect on the gold answers: revenue figures down 0.16–0.45%; no ranking or count changed.
 - `Invoice` and `StockCode` mix numbers and text (Excel stored `489434` as a number and `C489449` as text). Parquet needs one type per column, so Phase 1 must convert them to text.
 - Pandas 3 stores some text more compactly by default (Country: 67 → 23 MB), but not columns with mixed types.
 

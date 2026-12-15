@@ -5,6 +5,7 @@ import pytest
 
 from data.build_tables import (
     build_customers,
+    drop_exact_duplicates,
     build_order_lines,
     build_orders,
     build_products,
@@ -57,11 +58,21 @@ def tiny() -> pd.DataFrame:
     )
 
 
-def test_order_lines_amount_and_duplicate_flag():
+def test_order_lines_amount():
     lines = build_order_lines(tiny())
     assert lines["line_amount"].tolist() == [3.0, 3.0, 10.0, -3.0, 0.0]
-    # second identical MUG line is flagged, the first is not
-    assert lines["is_exact_duplicate"].tolist() == [False, True, False, False, False]
+
+
+def test_exact_duplicates_removed_keeping_the_first():
+    df = drop_exact_duplicates(tiny())
+    assert len(df) == 4                       # the second identical MUG line is gone
+    assert df["source_row"].tolist() == [2, 4, 5, 6]
+
+
+def test_lines_that_differ_in_one_column_are_not_duplicates():
+    df = tiny()
+    df.loc[1, "quantity"] = 3                 # same MUG line, different quantity
+    assert len(drop_exact_duplicates(df)) == 5
 
 
 def test_orders_one_row_per_invoice_with_first_timestamp():

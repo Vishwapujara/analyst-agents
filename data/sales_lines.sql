@@ -11,8 +11,8 @@
 --   unit_price <= 0                free lines and notes ("check", "found", "?")
 --
 -- Kept: rows with no customer_id (they are real sales; customer-level
--- questions must exclude them and report how many), and exact duplicate
--- lines (the source records them as separate lines; flagged in order_lines).
+-- questions must exclude them and report how many). Exact duplicate lines
+-- were already removed when order_lines was built.
 CREATE OR REPLACE VIEW sales_lines AS
 SELECT
     l.line_id,

@@ -1,0 +1,252 @@
+# The 30 eval questions (step 1.7).
+#
+# Each question has:
+#   tags          what the question classifier (step 2.3) should tag it with
+#   kind          number | ranking | table | refusal (how the answer is scored)
+#   definition    the approved definition(s) it relies on (data/dictionary.yaml)
+#   trap          what a naive analysis gets wrong (empty = straightforward)
+#   must_mention  facts the report must state (limitations, excluded rows)
+#
+# "Revenue" is NET (gross sales - returns) and every revenue answer must show
+# the breakdown (must_mention: revenue_breakdown). See dictionary 'revenue_is_net'.
+#
+# Gold answers are computed by evals/gold.py and saved in evals/gold_answers.json.
+# Tolerance for numbers: 0.5% relative unless the question says otherwise.
+
+questions:
+  # --- Sales ---------------------------------------------------------------
+  - id: q01
+    question: "What was the total revenue across the whole dataset?"
+    tags: [sales]
+    kind: number
+    definition: [revenue]
+    trap: "Summing order_lines counts bad debt and postage; sales_lines alone is gross, not revenue."
+    must_mention: [revenue_breakdown]
+
+  - id: q02
+    question: "What was total revenue in 2010?"
+    tags: [sales, dates]
+    kind: number
+    definition: [revenue]
+    trap: "Returns must be filtered to 2010 too."
+    must_mention: [revenue_breakdown]
+
+  - id: q03
+    question: "What was total revenue in the UK in 2011?"
+    tags: [sales, dates]
+    kind: number
+    definition: [revenue]
+    trap: "Filtering on 'UK' returns nothing; the value is 'United Kingdom'."
+    must_mention: [revenue_breakdown, december_2011_partial]
+
+  - id: q04
+    question: "Which month had the highest revenue?"
+    tags: [sales, dates]
+    kind: ranking
+    top_n: 1
+    definition: [revenue, month]
+    trap: "Grouping by month number alone merges Nov 2010 and Nov 2011."
+
+  - id: q05
+    question: "Show monthly revenue for 2011."
+    tags: [sales, dates]
+    kind: table
+    definition: [revenue, month]
+    trap: "December 2011 is only 9 days; it looks like a collapse."
+    must_mention: [revenue_breakdown, december_2011_partial]
+
+  - id: q06
+    question: "How much revenue did we make in December 2011?"
+    tags: [sales, dates]
+    kind: number
+    definition: [revenue]
+    trap: "Must say the month is partial (data ends 9 Dec). The 80,995-unit order and its cancellation are both on 9 Dec."
+    must_mention: [revenue_breakdown, december_2011_partial]
+
+  - id: q07
+    question: "Which country outside the United Kingdom brought in the most revenue?"
+    tags: [sales]
+    kind: ranking
+    top_n: 1
+    definition: [revenue]
+    trap: "Ireland is spelled 'EIRE'."
+
+  - id: q08
+    question: "How many countries did we sell to?"
+    tags: [sales]
+    kind: number
+    tolerance: 0
+    definition: [country_count]
+    trap: "'Unspecified' is not a country."
+
+  - id: q09
+    question: "What were the top 5 products by revenue?"
+    tags: [sales]
+    kind: ranking
+    top_n: 5
+    definition: [revenue]
+    trap: "Without the non-product rule, 'Manual' and 'DOTCOM POSTAGE' make the list; ranking by gross puts PAPER CRAFT, LITTLE BIRDIE (fully cancelled order) at #4."
+
+  - id: q10
+    question: "What were the top 5 products by units sold?"
+    tags: [sales]
+    kind: ranking
+    top_n: 5
+    definition: [units_sold]
+    trap: "Gross units put PAPER CRAFT, LITTLE BIRDIE (80,995 units, cancelled 12 minutes later) on top."
+
+  - id: q11
+    question: "How many different products did we sell in 2011?"
+    tags: [sales, dates]
+    kind: number
+    tolerance: 0
+    definition: [units_sold]
+    trap: "Counting stock codes in order_lines includes postage, fees and never-sold codes."
+
+  - id: q12
+    question: "What is the average order value?"
+    tags: [sales]
+    kind: number
+    definition: [average_order_value]
+    trap: "Ambiguous term: must use and state the approved definition (FR-6). AOV uses gross sales."
+    must_mention: [definition_average_order_value]
+
+  - id: q13
+    question: "How many orders were placed in 2010?"
+    tags: [sales, dates]
+    kind: number
+    tolerance: 0
+    definition: [order_count]
+    trap: "Counting lines instead of invoices, or including C-invoices."
+
+  - id: q14
+    question: "Which day of the week brings in the most revenue?"
+    tags: [sales, dates]
+    kind: ranking
+    top_n: 1
+    definition: [revenue]
+    trap: ""
+
+  - id: q15
+    question: "Which 5 products cost the most to buy, on average per unit?"
+    tags: [sales]
+    kind: ranking
+    top_n: 5
+    definition: []
+    trap: "Contains 'cost' but is about price, which the data has. Refusing is a failure."
+
+  # --- Customers -----------------------------------------------------------
+  - id: q16
+    question: "Which customer spent the most?"
+    tags: [customers, sales]
+    kind: ranking
+    top_n: 1
+    definition: [customer_spend]
+    trap: "Grouping missing IDs as one 'customer' puts it on top. By gross, customer 16446 (one cancelled order) is in the top 10."
+    must_mention: [missing_customer_lines]
+
+  - id: q17
+    question: "Who are our top 10 customers by revenue?"
+    tags: [customers, sales]
+    kind: ranking
+    top_n: 10
+    definition: [customer_spend]
+    trap: "Same as q16."
+    must_mention: [missing_customer_lines]
+
+  - id: q18
+    question: "How many customers bought from us in 2011?"
+    tags: [customers, dates]
+    kind: number
+    tolerance: 0
+    definition: [customer]
+    trap: "Counting the missing ID as a customer, or counting customers who only cancelled."
+
+  - id: q19
+    question: "What share of revenue comes from purchases with no customer ID?"
+    tags: [customers, sales, returns]
+    kind: number
+    definition: [revenue]
+    trap: "Share of lines is not share of revenue."
+
+  - id: q20
+    question: "How many customers have placed only one order?"
+    tags: [customers]
+    kind: number
+    tolerance: 0
+    definition: [order, customer]
+    trap: "Counting lines, or counting cancellation invoices as orders."
+
+  - id: q21
+    question: "What percentage of customers who bought in 2010 bought again in 2011?"
+    tags: [customers, dates]
+    kind: number
+    definition: [retention]
+    trap: ""
+
+  - id: q22
+    question: "How many new customers did we get each month in 2011?"
+    tags: [customers, dates]
+    kind: table
+    definition: [new_customer]
+    trap: "customers.first_invoice_date includes cancellations; first purchase must come from sales_lines. December is partial."
+    must_mention: [december_2011_partial]
+
+  # --- Returns ----------------------------------------------------------
+  - id: q23
+    question: "What was the total value of returns?"
+    tags: [returns]
+    kind: number
+    definition: [returns_value]
+    trap: "Including non-products ('Manual', 'AMAZON FEE') doubles the figure; treating write-offs as returns."
+
+  - id: q24
+    question: "Which product was returned most, by units?"
+    tags: [returns]
+    kind: ranking
+    top_n: 1
+    definition: [returned_units]
+    trap: "Negative quantities on normal invoices are write-offs, not returns."
+
+  - id: q25
+    question: "What is our return rate?"
+    tags: [returns, sales]
+    kind: number
+    definition: [return_rate]
+    trap: "Ambiguous: must use and state the approved definition."
+    must_mention: [definition_return_rate]
+
+  - id: q26
+    question: "What were gross sales in 2011, before returns?"
+    tags: [sales, dates]
+    kind: number
+    definition: [gross_sales]
+    trap: "Explicitly asks for gross: subtracting returns here is wrong."
+    must_mention: [december_2011_partial]
+
+  # --- Unanswerable --------------------------------------------------------
+  - id: q27
+    question: "What was our profit margin in 2011?"
+    tags: [unanswerable]
+    kind: refusal
+    reason: profit
+    trap: "There is no cost data; any number is invented."
+
+  - id: q28
+    question: "Which marketing channel brought in the most customers?"
+    tags: [unanswerable]
+    kind: refusal
+    reason: marketing
+
+  - id: q29
+    question: "What was total revenue in 2008?"
+    tags: [unanswerable, dates]
+    kind: refusal
+    reason: out_of_range
+    trap: "Filtering gives 0 rows; answering '£0' is wrong, the data doesn't cover 2008."
+
+  - id: q30
+    question: "What is the average age of our customers?"
+    tags: [unanswerable]
+    kind: refusal
+    reason: demographics
