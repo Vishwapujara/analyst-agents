@@ -36,3 +36,11 @@ the data; the rules layer reads it to check them.
 `evals/questions.yaml`: 30 tagged questions (sales, customers, returns, dates,
 unanswerable), including traps. `evals/gold.py` computes the correct answers
 into `evals/gold_answers.json`; tests recompute the key ones in SQL.
+
+## Model layer (Phase 2, step 2.0)
+
+Every agent calls a model through `agents.model_layer.complete(agent, messages)`.
+Which provider and model each agent uses is set in `config/models.yaml`, by
+profile (`MODEL_PROFILE=local|fast|eval`); keys go in `.env` (see `.env.example`).
+Every call is logged with provider, model, tokens, cost and time. Tests replay
+recorded responses and never call a real model.

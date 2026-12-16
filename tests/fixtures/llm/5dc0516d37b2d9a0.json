@@ -1,0 +1,42 @@
+{
+  "request": {
+    "model": "qwen2.5-coder:7b",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You write pandas code. Reply with one Python code block only."
+      },
+      {
+        "role": "user",
+        "content": "A DataFrame `sales` has columns invoice_date (datetime) and revenue (float). Write code that prints total revenue for the year 2011."
+      }
+    ],
+    "max_tokens": 4000
+  },
+  "status": 200,
+  "response": {
+    "id": "chatcmpl-NFT5BM4K6BQWP4P56VMY5FN6H3",
+    "object": "chat.completion",
+    "created": 1797438351,
+    "model": "qwen2.5-coder:7b",
+    "system_fingerprint": "fp_ollama",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "```python\ntotal_revenue_2011 = sales[sales['invoice_date'].dt.year == 2011]['revenue'].sum()\nprint(total_revenue_2011)\n```"
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 58,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens": 45,
+      "total_tokens": 103
+    }
+  }
+}
