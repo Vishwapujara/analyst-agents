@@ -44,3 +44,13 @@ Which provider and model each agent uses is set in `config/models.yaml`, by
 profile (`MODEL_PROFILE=local|fast|eval`); keys go in `.env` (see `.env.example`).
 Every call is logged with provider, model, tokens, cost and time. Tests replay
 recorded responses and never call a real model.
+
+## Sandbox (Phase 2, step 2.1)
+
+`mcp_servers/sandbox/` runs the Analyst's pandas code in a separate process
+with a 30 s time limit, 1 GB memory limit, an output limit and no environment
+variables; on macOS, `sandbox-exec` also blocks the network, writes outside a
+temporary folder, and reads of the project (except the data) and secret folders.
+It's offered as an MCP server: `uv run python -m mcp_servers.sandbox.server`.
+In the code: `pd`, `np`, `load_table(name)`, `TABLES`; set `result` to return data.
+Locally this is not a security boundary; the sandbox Lambda is (ADR-5).
