@@ -1,0 +1,65 @@
+# Which model each agent uses (step 2.0, NFR-23, ADR-9).
+# Change models here, never in code. Pick a profile with the MODEL_PROFILE
+# environment variable (default: local).
+#
+#   local  Ollama on the laptop: free, for daily work
+#   fast   Groq free tier: quick checks (low daily limits, not for evals)
+#   eval   OpenRouter gpt-oss-120b: evals, paid from the $3 credit
+#   cloud  Bedrock on AWS credits: Phases 4+ (not built yet)
+
+default_profile: local
+
+providers:
+  ollama:
+    base_url: http://localhost:11434/v1
+    api_key_env: null              # no key needed
+    reasoning: reasoning_effort    # how to pass reasoning effort (see client.py)
+    timeout_s: 300                 # local models can be slow
+  groq:
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    reasoning: reasoning_effort
+    timeout_s: 60
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    reasoning: openrouter          # {"reasoning": {"effort": ...}}
+    timeout_s: 120
+    # Pin the upstream provider so eval runs are comparable (results differ
+    # between hosts). Fill in from the model's page on openrouter.ai, e.g. [deepinfra].
+    provider_order: []
+
+# Every model that may be used, with what it costs and what it supports.
+#   input/output  USD per 1 million tokens (0 = free). When the provider
+#                 reports the real cost (OpenRouter does), that is used instead.
+#   reasoning     whether the model accepts a reasoning effort. Sending one to
+#                 a model without reasoning is an error (HTTP 400).
+# A model missing here is refused, so price and capabilities are never guessed.
+models:
+  ollama/qwen2.5-coder:7b:        {input: 0,    output: 0,    reasoning: false}
+  groq/openai/gpt-oss-120b:       {input: 0,    output: 0,    reasoning: true}    # free tier
+  openrouter/openai/gpt-oss-120b: {input: 0.04, output: 0.17, reasoning: true}    # CHECK the live price
+
+profiles:
+  local:
+    default: {provider: ollama, model: "qwen2.5-coder:7b"}   # fits in 16 GB; to confirm by testing
+  fast:
+    default: {provider: groq, model: openai/gpt-oss-120b}
+  eval:
+    default: {provider: openrouter, model: openai/gpt-oss-120b}
+
+# Settings per agent, applied on top of the profile's model. An agent can
+# also override provider/model per profile, e.g.
+#   analyst: {profiles: {local: {model: "a-bigger-model"}}}
+agents:
+  planner:   {reasoning_effort: medium, max_tokens: 2000}
+  retriever: {reasoning_effort: low,    max_tokens: 1000}
+  analyst:   {reasoning_effort: medium, max_tokens: 4000}
+  reviewer:  {reasoning_effort: medium, max_tokens: 2000}
+  writer:    {reasoning_effort: low,    max_tokens: 1000}
+
+# Retries for temporary failures (rate limits, server errors, timeouts).
+retry:
+  max_attempts: 3
+  base_delay_s: 2       # 2 s, then 4 s; a Retry-After header wins if longer
+  max_delay_s: 30

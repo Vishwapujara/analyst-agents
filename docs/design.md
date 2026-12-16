@@ -346,6 +346,7 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
 - **Alternatives:**
   - Our own loop (call the model → run the tool → send the result back): small and fully understood, and the fallback if Strands doesn't fit.
   - LangGraph / LangChain: bigger, more abstractions than this flow needs. Our flow lives in plain-Python orchestration anyway.
+- **Checked (Dec 15, 2026, step 2.0):** Strands 1.70 supports Bedrock, Ollama and OpenAI-compatible APIs (so Groq and OpenRouter), and LiteLLM. The model layer itself is our own thin wrapper (`agents/model_layer`), since Ollama, Groq and OpenRouter share one API; whether Strands runs the tool loop on top of it is decided in 2.2.
 - **Consequences:** if Strands can't use our providers, we drop it for a thin wrapper of our own. That's cheap, because agents only depend on the model layer.
 
 ### ADR-5: The sandbox is a separate Lambda, in a VPC with no internet

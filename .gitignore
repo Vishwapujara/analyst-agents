@@ -11,6 +11,7 @@ __pycache__/
 # Secrets (model-provider keys go here, never in code)
 .env
 .env.*
+!.env.example
 
 # macOS
 .DS_Store
@@ -19,3 +20,6 @@ __pycache__/
 .terraform/
 *.tfstate
 *.tfstate.*
+
+# Model call logs and run outputs
+runs/
