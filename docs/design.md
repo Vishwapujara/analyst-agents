@@ -339,15 +339,16 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - Kubernetes: the same, plus a control plane to run. Far more than one user needs.
 - **Consequences:** 15-minute maximum per invocation (our runs are capped at 10). Cold starts (measured in 5.5). We pay while the orchestrator waits on the model (~$0.002 a run; Step Functions would avoid that, not worth it yet). Concurrency is limited by an account quota (check it in Phase 3).
 
-### ADR-4: Strands as the agent framework *(provisional)*
+### ADR-4: The agent loop: our own, not Strands *(decided in 2.2)*
 
 - **Context:** agents need a tool-calling loop (MCP tools: catalog search, sandbox, storage). The plan says frameworks only for well-understood plumbing; the orchestrator, rules and eval are our own code.
-- **Decision:** use **Strands** for each agent's tool loop and MCP connection, **behind our model layer** (ADR-9). **Provisional:** in 2.0, check that Strands works with OpenRouter, Groq and Ollama, not just Bedrock.
+- **Original decision (provisional):** use **Strands** for each agent's tool loop and MCP connection, **behind our model layer** (ADR-9). **Provisional:** in 2.0, check that Strands works with OpenRouter, Groq and Ollama, not just Bedrock.
 - **Alternatives:**
   - Our own loop (call the model → run the tool → send the result back): small and fully understood, and the fallback if Strands doesn't fit.
   - LangGraph / LangChain: bigger, more abstractions than this flow needs. Our flow lives in plain-Python orchestration anyway.
 - **Checked (Dec 15, 2026, step 2.0):** Strands 1.70 supports Bedrock, Ollama and OpenAI-compatible APIs (so Groq and OpenRouter), and LiteLLM. The model layer itself is our own thin wrapper (`agents/model_layer`), since Ollama, Groq and OpenRouter share one API; whether Strands runs the tool loop on top of it is decided in 2.2.
 - **Consequences:** if Strands can't use our providers, we drop it for a thin wrapper of our own. That's cheap, because agents only depend on the model layer.
+- **Decided (Dec 17, 2026, step 2.2): our own loop for the Analyst, not Strands.** The context budget means each fix call sends exactly: the system prompt, the task, the latest code and its trimmed problem, and one line per earlier problem. A framework's tool loop keeps the conversation history by default, and it would call providers itself instead of through our model layer (config, cost logging, retries, record/replay). Our loop is ~150 lines (`agents/analyst/agent.py`), fully tested with a scripted model. The only cost is owning that code. The sandbox stays an MCP server, so a framework can still use it later; Strands remains an option for simpler agents.
 
 ### ADR-5: The sandbox is a separate Lambda, in a VPC with no internet
 
@@ -470,6 +471,8 @@ Keep adding to this list all project. A rejected idea with its reason is as usef
 | Full eval every night and on every PR | ~4,000 runs a month; replaced by tiered testing (NFR-22) |
 | Judging a new agent output "better" because it differs from the old one | different isn't better; score against gold answers (2.11) |
 | Sending the whole conversation on every Analyst retry | tokens grow with the square of the calls; replaced by the context budget (2.2) |
+| Strands running the Analyst's tool loop | its loop keeps the history and bypasses our model layer; replaced by our own ~150-line loop (ADR-4, 2.2) |
+| Giving the analysis code `category` text columns | the model's normal pandas (`fillna(0)`, `groupby().sum()`, merges) broke on them; the sandbox's `load_table` returns plain strings (2.2) |
 | An LLM judge for numeric correctness | numbers are checked against gold answers and executed output; the judge is only for writing quality |
 | Early exit on any question mentioning "cost" | wrongly refuses price questions; early exit only for *clearly* unanswerable ones |
 | Shrinking the sandbox's memory to save money | Lambda's CPU scales with memory; it would run slower (estimates 1) |

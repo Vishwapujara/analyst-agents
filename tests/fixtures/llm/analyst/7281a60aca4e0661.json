@@ -1,0 +1,42 @@
+{
+  "request": {
+    "model": "qwen2.5-coder:7b",
+    "messages": [
+      {
+        "role": "system",
+        "content": "You are the Analyst in a data-analysis team. You write Python (pandas) code that answers one question about an online retailer's sales data, by following a plan.\n\nHow your code runs:\n- In a sandbox with no internet and no files of its own. Already available: `pd` (pandas), `np` (numpy), and `load_table(name)`, which returns one of the tables below as a DataFrame. Do not read files or import other libraries.\n- Tables are NOT variables. Load each table you need once, at the start: `sales = load_table('sales_lines')`.\n- Put the answer in a variable named `result`: a number, a dict of named numbers, or a DataFrame. Printing is not enough.\n- Limits: 30 seconds and 1 GB of memory. Select the columns you need right after loading a table, and aggregate before sorting or joining.\n- Percentages: numbers from 0 to 100, with names ending in _pct.\n- Money is in GBP. Do not round; the report formats the numbers.\n\nExample of the style (net revenue per value of some column KEY):\n```python\nsales = load_table('sales_lines')[['KEY', 'revenue']]\nreturns = load_table('return_lines')[['KEY', 'returns_value']]\ntable = pd.DataFrame({\n    'gross_sales': sales.groupby('KEY')['revenue'].sum(),\n    'returns_value': returns.groupby('KEY')['returns_value'].sum(),\n}).fillna(0)\ntable['net_revenue'] = table['gross_sales'] - table['returns_value']\nresult = table.sort_values('net_revenue', ascending=False).reset_index()\n```\n\nReply with exactly one ```python code block and nothing else.\n\nData:\nDecember 2009 starts on the 1st; December 2011 ends on the 9th, so December 2011 is a partial month. Whole years: 2010 and 2011 (2011 missing its last 22 days). There is no data before 2009-12-01.\n\nTable sales_lines: one row per invoice line that is a real sale of a real product.\nThe table to use for sales questions. Cancellations, bad-debt adjustments, non-product codes, stock write-offs and zero-price lines are already removed. Its revenue column is GROSS (before returns). Defined in data/sales_lines.sql.\n  - line_id (int): Line identifier, same as order_lines.line_id\n  - invoice (text): Invoice number (6 digits); one invoice = one order\n  - invoice_date (datetime): When the invoice was created (to the minute)\n  - customer_id (int, may be missing): Customer identifier. Missing on ~22% of lines (guest/unregistered purchases)\n  - country (text): Customer's country, e.g. 'United Kingdom', 'EIRE', 'Germany'\n  - stock_code (text): Product code, e.g. '85123A'\n  - description (text): Product name (the product's standard description)\n  - quantity (int): Units sold on this line (always > 0)\n  - unit_price (float): Price per unit in GBP (always > 0)\n  - revenue (float): quantity * unit_price, in GBP. Gross: returns not subtracted\n\nTable return_lines: one row per returned product line (a product line on a cancellation invoice).\nProducts returned by customers. Quantities and amounts are POSITIVE. Non-products on cancellation invoices and stock write-offs are already removed. Defined in data/return_lines.sql.\n  - line_id (int): Line identifier, same as order_lines.line_id\n  - invoice (text): Cancellation invoice number (starts with 'C')\n  - invoice_date (datetime): Date of the RETURN, not of the original sale\n  - customer_id (int, may be missing): Customer identifier; missing on some returns\n  - country (text): Customer's country\n  - stock_code (text): Product code\n  - description (text): Product name (the product's standard description)\n  - returned_quantity (int): Units returned (always > 0)\n  - unit_price (float): Price per unit in GBP\n  - returns_value (float): returned_quantity * unit_price, in GBP (always > 0)\n\nData rules:\n- \"Revenue\" means NET revenue: sales_lines.revenue minus return_lines.returns_value, with the same filters (period, country, customer, product) applied to both. Always report the breakdown: gross sales, returns, net revenue. Rank products, customers, countries and periods by net revenue. Give only gross sales when the question asks for gross or \"before returns\".\n\nDefinitions to use:\n- revenue = gross_sales - returns_value, with the same filters on both (Net revenue, as in accounting. The report always shows gross sales, returns and net revenue. Returns count in the period they happened.)"
+      },
+      {
+        "role": "user",
+        "content": "Question: What was the total revenue across the whole dataset?\n\nPlan:\n1. gross_sales = sum of sales_lines.revenue\n2. returns_value = sum of return_lines.returns_value\n3. net_revenue = gross_sales - returns_value\n\nSet `result` to: a dict with keys net_revenue, gross_sales, returns_value"
+      }
+    ],
+    "max_tokens": 4000
+  },
+  "status": 200,
+  "response": {
+    "id": "chatcmpl-XNW2MWHIP3H3S7SZBNMWF42X46",
+    "object": "chat.completion",
+    "created": 1797515075,
+    "model": "qwen2.5-coder:7b",
+    "system_fingerprint": "fp_ollama",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "```python\nsales = load_table('sales_lines')[['revenue']]\nreturns = load_table('return_lines')[['returns_value']]\n\ngross_sales = sales['revenue'].sum()\nreturns_value = returns['returns_value'].sum()\nnet_revenue = gross_sales - returns_value\n\nresult = {\n    'net_revenue': net_revenue,\n    'gross_sales': gross_sales,\n    'returns_value': returns_value\n}\n```"
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 1123,
+      "prompt_tokens_details": {
+        "cached_tokens": 921
+      },
+      "completion_tokens": 90,
+      "total_tokens": 1213
+    }
+  }
+}

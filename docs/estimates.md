@@ -133,6 +133,8 @@ Monthly with tiered testing (~435 eval runs + your questions): **~$1.50**, so $3
 **Total tokens per run (normal):** input **~30,000** / output **~8,500**
 **Total tokens per run (bad):** input **~100,000** / output **~19,000**
 
+**Measured (Dec 17, 2026, step 2.2, qwen2.5-coder:7b, 10 hand-written plans):** the Analyst's first call is **~900–1,250 input tokens**, not ~5,000: it sees only the plan's tables, rules and definitions, not the whole dictionary. With the context budget a fix call is **~1,500–1,800** whatever the attempt number (latest code + trimmed error + one line per earlier error), instead of 7,500, 10,000, 12,500… Output is ~70–300 tokens (this model doesn't think). Two runs of the 10 plans: **16,000–23,000 input tokens in total, 3–7 fixes, 9–10 of 10 correct.** A bad Analyst run (1 + 3 fixes) is now ~6,000 input tokens, not ~50,000. Reasoning models (gpt-oss-120b) will add thinking tokens to the output: measure them with the eval profile.
+
 **Insight: input grows with the square of the retries.** Each Analyst call resends all earlier calls, so n calls cost about 5,000 + 7,500 + 10,000 + … ≈ n²/2 steps. 5 calls already cost 50,000 input tokens: ~10× one call. The Analyst is ~75% of a bad run's tokens. **Decision:** after a send-back the Analyst starts a **fresh conversation** (plan + checkpoint + Reviewer feedback), not the whole history. That's also why checkpoints (4.6c) save money.
 
 ---

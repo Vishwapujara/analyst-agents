@@ -54,3 +54,16 @@ temporary folder, and reads of the project (except the data) and secret folders.
 It's offered as an MCP server: `uv run python -m mcp_servers.sandbox.server`.
 In the code: `pd`, `np`, `load_table(name)`, `TABLES`; set `result` to return data.
 Locally this is not a security boundary; the sandbox Lambda is (ADR-5).
+
+## Analyst agent (Phase 2, step 2.2)
+
+`agents/analyst/` turns a question and a plan into pandas code, runs it in the
+sandbox, and fixes it when it fails: at most 3 fixes, each told the kind of
+problem (bug, too heavy, no code block) and given only the latest code, the
+trimmed error and one line per earlier error (the context budget). After-checks
+reject impossible results (empty, all zero, negative totals, percentages
+outside 0–100). Until the Planner exists, it is measured on hand-written plans:
+
+    ollama serve                              # in another terminal
+    uv run python -m evals.analyst_check      # accuracy and tokens per question
+

@@ -9,6 +9,8 @@ What this layer guarantees for every call:
   - temporary failures (rate limit, server error, timeout) are retried a few
     times with backoff; permanent ones (bad request, bad key) are not
   - one CallRecord is logged: tokens, cost, time, attempts, success or error
+  - a request bigger than the model's tokens-per-minute limit is refused
+    before it is sent
 """
 
 import json
@@ -90,6 +92,14 @@ def _request(s: ModelSettings, messages, tools, reasoning_effort, response_forma
     return req
 
 
+def estimate_request_tokens(req: dict) -> int:
+    """Rough size of a request as a rate limit counts it: input (~4 characters
+    a token) plus the output it may produce (max_tokens)."""
+    chars = sum(len(m.get("content") or "") for m in req["messages"])
+    chars += len(json.dumps(req.get("tools") or []))
+    return chars // 4 + int(req.get("max_tokens") or 0)
+
+
 def _classify(e: Exception) -> ModelError:
     """Turn a client error into retryable / not retryable."""
     if isinstance(e, openai.APITimeoutError):
@@ -168,6 +178,11 @@ def complete(
     s = resolve(agent, profile)
     log = log or call_log
     req = _request(s, messages, tools, reasoning_effort, response_format)
+    if s.tokens_per_minute and (size := estimate_request_tokens(req)) > s.tokens_per_minute:
+        # The provider would refuse it (HTTP 413) or never fit it in a minute: fail now, clearly.
+        raise ModelError(f"request too large for {s.provider}/{s.model}: ~{size} tokens "
+                         f"(input + max_tokens) > {s.tokens_per_minute} tokens per minute",
+                         retryable=False)
     max_attempts = int(s.retry.get("max_attempts", 3))
     base, cap = float(s.retry.get("base_delay_s", 2)), float(s.retry.get("max_delay_s", 30))
 

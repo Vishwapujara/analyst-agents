@@ -66,7 +66,13 @@ def main() -> None:
         def load_table(name: str):
             if name not in tables:
                 raise ValueError(f"unknown table {name!r}; available tables: {tables}")
-            return pd.read_parquet(os.path.join(data_dir, f"{name}.parquet"))
+            df = pd.read_parquet(os.path.join(data_dir, f"{name}.parquet"))
+            # The files store text as 'category' to save space. Analysis code
+            # expects plain text (fillna, merge, groupby behave as usual), so
+            # hand it plain strings: ~150 MB more for the biggest table.
+            for col in df.select_dtypes("category").columns:
+                df[col] = df[col].astype("str")
+            return df
 
         namespace = {"pd": pd, "np": np, "load_table": load_table, "TABLES": tables,
                      "__name__": "__analysis__"}

@@ -1,0 +1,122 @@
+# Hand-written plans for testing the Analyst alone (step 2.2), before the
+# Planner and Retriever exist. Each is what those agents should hand over:
+# question, plan steps, tables, rules and definitions from data/dictionary.yaml,
+# and the shape of `result`.
+#
+# `check` is for scoring only and is NOT shown to the Analyst:
+#   number   key: where the answer is (a dict key or a 1-row DataFrame column)
+#   ranking  column: the DataFrame column holding the ranked keys; top: how many must match in order
+# Gold answers: evals/gold_answers.json. Numbers must be within 0.5%.
+
+plans:
+  q01:
+    steps:
+      - gross_sales = sum of sales_lines.revenue
+      - returns_value = sum of return_lines.returns_value
+      - net_revenue = gross_sales - returns_value
+    tables: [sales_lines, return_lines]
+    rules: [revenue_is_net]
+    definitions: [revenue]
+    output: "a dict with keys net_revenue, gross_sales, returns_value"
+    check: {kind: number, key: net_revenue}
+
+  q03:
+    steps:
+      - keep rows where country is the United Kingdom and invoice_date is in 2011, in both tables
+      - gross_sales = sum of sales_lines.revenue; returns_value = sum of return_lines.returns_value
+      - net_revenue = gross_sales - returns_value
+    tables: [sales_lines, return_lines]
+    rules: [revenue_is_net, country_names, date_coverage]
+    definitions: [revenue]
+    output: "a dict with keys net_revenue, gross_sales, returns_value"
+    check: {kind: number, key: net_revenue}
+
+  q04:
+    steps:
+      - gross_sales per calendar month of sales_lines.invoice_date
+      - returns_value per calendar month of return_lines.invoice_date (0 where a month has no returns)
+      - net_revenue = gross_sales - returns_value per month
+      - sort by net_revenue, highest first
+    tables: [sales_lines, return_lines]
+    rules: [revenue_is_net, date_coverage]
+    definitions: [revenue, month]
+    output: "a DataFrame with columns month (text 'YYYY-MM'), gross_sales, returns_value, net_revenue, sorted by net_revenue descending"
+    check: {kind: ranking, column: month, top: 1}
+
+  q07:
+    steps:
+      - leave out country 'United Kingdom' (and 'Unspecified', which is not a country) in both tables
+      - gross_sales per country from sales_lines; returns_value per country from return_lines (0 if none)
+      - net_revenue = gross_sales - returns_value; sort by net_revenue, highest first
+    tables: [sales_lines, return_lines]
+    rules: [revenue_is_net, country_names]
+    definitions: [revenue]
+    output: "a DataFrame with columns country, gross_sales, returns_value, net_revenue, sorted by net_revenue descending"
+    check: {kind: ranking, column: country, top: 1}
+
+  q09:
+    steps:
+      - gross_sales per stock_code from sales_lines; returns_value per stock_code from return_lines (0 if none)
+      - net_revenue = gross_sales - returns_value
+      - take the 5 stock codes with the highest net_revenue, with their description
+    tables: [sales_lines, return_lines]
+    rules: [revenue_is_net, non_products]
+    definitions: [revenue]
+    output: "a DataFrame with columns stock_code, description, gross_sales, returns_value, net_revenue: the top 5 by net_revenue, highest first"
+    check: {kind: ranking, column: stock_code, top: 5}
+
+  q12:
+    steps:
+      - gross_sales = sum of sales_lines.revenue
+      - order_count = number of distinct sales_lines.invoice
+      - average_order_value = gross_sales / order_count
+    tables: [sales_lines]
+    rules: [use_sales_lines]
+    definitions: [average_order_value, order_count, gross_sales]
+    output: "a dict with keys average_order_value, gross_sales, order_count"
+    check: {kind: number, key: average_order_value}
+
+  q16:
+    steps:
+      - leave out rows with a missing customer_id in both tables; print how many sales lines and how much gross sales were left out
+      - gross_sales per customer_id from sales_lines; returns_value per customer_id from return_lines (0 if none)
+      - net_revenue = gross_sales - returns_value; sort by net_revenue, highest first
+    tables: [sales_lines, return_lines]
+    rules: [revenue_is_net, missing_customers]
+    definitions: [customer_spend, customer]
+    output: "a DataFrame with columns customer_id, gross_sales, returns_value, net_revenue: the top 10 by net_revenue, highest first"
+    check: {kind: ranking, column: customer_id, top: 1}
+
+  q19:
+    steps:
+      - total net_revenue = sum of sales_lines.revenue - sum of return_lines.returns_value
+      - net revenue with a missing customer_id = the same, using only rows where customer_id is missing in both tables
+      - missing_customer_revenue_pct = 100 * (net revenue with missing customer_id) / total net_revenue
+    tables: [sales_lines, return_lines]
+    rules: [revenue_is_net, missing_customers]
+    definitions: [revenue]
+    output: "a dict with keys missing_customer_revenue_pct, missing_customer_net_revenue, total_net_revenue"
+    check: {kind: number, key: missing_customer_revenue_pct}
+
+  q21:
+    steps:
+      - customers in 2010 = distinct non-missing customer_id in sales_lines with invoice_date in 2010
+      - customers in 2011 = the same for 2011
+      - customers in both years = the customers in the 2010 set that are also in the 2011 set (set intersection)
+      - retention_pct = 100 * (customers in both years) / (customers in 2010)
+    tables: [sales_lines]
+    rules: [missing_customers, date_coverage]
+    definitions: [retention, customer]
+    output: "a dict with keys retention_pct, customers_2010, customers_both_years"
+    check: {kind: number, key: retention_pct}
+
+  q25:
+    steps:
+      - gross_sales = sum of sales_lines.revenue
+      - returns_value = sum of return_lines.returns_value
+      - return_rate_pct = 100 * returns_value / gross_sales
+    tables: [sales_lines, return_lines]
+    rules: [cancellations]
+    definitions: [return_rate, returns_value, gross_sales]
+    output: "a dict with keys return_rate_pct, returns_value, gross_sales"
+    check: {kind: number, key: return_rate_pct}
