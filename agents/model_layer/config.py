@@ -33,6 +33,7 @@ class ModelSettings:
     provider_order: tuple[str, ...] = ()
     price_input: float = 0.0         # USD per 1M tokens
     price_output: float = 0.0
+    tokens_per_minute: int | None = None   # provider limit for this model, if any
     retry: dict = field(default_factory=dict)
 
 
@@ -93,5 +94,6 @@ def resolve(agent: str, profile: str | None = None, cfg: dict | None = None) -> 
         timeout_s=float(prov.get("timeout_s", 60)),
         provider_order=order,
         price_input=float(info["input"]), price_output=float(info["output"]),
+        tokens_per_minute=info.get("tokens_per_minute"),
         retry=cfg.get("retry", {}),
     )

@@ -52,6 +52,14 @@ def test_load_table_matches_the_gold_answers():
 
 
 @needs_data
+def test_text_columns_are_plain_strings_not_categories():
+    # Found in 2.2: the model's fillna(0) / groupby().sum() broke on 'category' columns.
+    r = run("s = load_table('sales_lines')\n"
+            "result = sorted({str(t) for t in s.dtypes if str(t) == 'category'})")
+    assert r.status == "ok", r.message
+    assert r.result["value"] == []
+
+
 def test_tables_listed_without_the_raw_file():
     r = run("result = TABLES")
     assert r.result["value"] == sorted(TABLES)

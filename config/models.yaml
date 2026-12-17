@@ -34,10 +34,12 @@ providers:
 #                 reports the real cost (OpenRouter does), that is used instead.
 #   reasoning     whether the model accepts a reasoning effort. Sending one to
 #                 a model without reasoning is an error (HTTP 400).
+#   tokens_per_minute  the provider's limit, if any. One request bigger than
+#                 this (input + max_tokens) is refused before sending (step 2.2).
 # A model missing here is refused, so price and capabilities are never guessed.
 models:
   ollama/qwen2.5-coder:7b:        {input: 0,    output: 0,    reasoning: false}
-  groq/openai/gpt-oss-120b:       {input: 0,    output: 0,    reasoning: true}    # free tier
+  groq/openai/gpt-oss-120b:       {input: 0,    output: 0,    reasoning: true, tokens_per_minute: 8000}  # free tier (Groq docs, Dec 2026; check the console's Limits page)
   openrouter/openai/gpt-oss-120b: {input: 0.04, output: 0.17, reasoning: true}    # CHECK the live price
 
 profiles:

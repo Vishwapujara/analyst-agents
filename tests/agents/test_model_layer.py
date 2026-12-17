@@ -157,6 +157,18 @@ def test_reasoning_effort_can_be_lowered_per_call(net, cfg):
     assert net.bodies[0]["reasoning_effort"] == "low"
 
 
+def test_request_over_the_tokens_per_minute_limit_is_refused_before_sending(net, cfg):
+    """Step 2.2: Groq's free tier allows 8,000 tokens a minute; a bigger request gets HTTP 413."""
+    assert resolve("analyst", "fast").tokens_per_minute == 8000
+    big = [{"role": "user", "content": "x" * 4 * 5000}]   # ~5,000 tokens + max_tokens 4,000
+    with pytest.raises(ModelError, match="too large") as e:
+        complete("analyst", big, profile="fast", log=CallLog())
+    assert not e.value.retryable and net.bodies == []   # nothing was sent
+    net.responses.append(ok())
+    complete("analyst", MESSAGES, profile="fast", log=CallLog())   # a normal one still goes
+    assert len(net.bodies) == 1
+
+
 def test_no_effort_sent_to_a_model_without_reasoning_even_if_asked(net, cfg):
     """Regression: qwen2.5-coder answered HTTP 400 'does not support thinking'."""
     net.responses.append(ok())
