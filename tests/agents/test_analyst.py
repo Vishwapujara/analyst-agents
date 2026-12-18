@@ -37,6 +37,12 @@ returns = load_table('return_lines')['returns_value'].sum()
 result = {'net_revenue': gross - returns, 'gross_sales': gross, 'returns_value': returns}
 ```"""
 WRONG_COLUMN = "```python\nresult = load_table('sales_lines')['Revenue'].sum()\n```"
+# A column that exists in the data but was lost in an earlier step: only
+# running the code finds it (the kind of error qwen made in 2.2, q09).
+LOST_COLUMN = """```python
+s = load_table('sales_lines').groupby('stock_code')[['revenue']].sum()
+result = s['description'].iloc[0]
+```"""
 UK_FILTER = """```python
 s = load_table('sales_lines')
 result = {'net_revenue': s.loc[s.country == 'UK', 'revenue'].sum()}
@@ -104,16 +110,28 @@ def test_good_code_first_time_matches_gold_answer():
 
 
 def test_a_bug_is_fixed_with_the_error_shown():
-    model = ScriptedModel(WRONG_COLUMN, GOOD_Q01)
+    model = ScriptedModel(LOST_COLUMN, GOOD_Q01)
     out = run_analyst(Q01, model=model)
     assert out.status == "ok" and out.fixes == 1
     fix = model.prompt(1)
-    assert "load_table('sales_lines')['Revenue']" in fix   # the latest code
-    assert "KeyError" in fix and "line 1" in fix           # the error and where
+    assert "s['description'].iloc[0]" in fix               # the latest code
+    assert "KeyError" in fix and "line 2" in fix           # the error and where
     assert "Problem (bug)" in fix and "Fix the code" in fix
     assert model.calls[1]["reasoning_effort"] == "low"
     assert model.calls[1]["step"] == "analyst.fix1"
     assert out.attempts[0].run.error_type == "KeyError"   # full output kept
+
+
+def test_an_invented_column_is_caught_before_running():
+    model = ScriptedModel(WRONG_COLUMN, GOOD_Q01)
+    out = run_analyst(Q01, model=model)
+    assert out.status == "ok" and out.fixes == 1
+    first = out.attempts[0]
+    assert first.run is None and first.sandbox_ms == 0          # never ran
+    assert first.problem.summary == "unknown column 'Revenue' at line 1 (did you mean 'revenue'?)"
+    assert "Columns that exist: sales_lines: line_id, invoice" in model.prompt(1)
+    assert [c.name for c in first.checks] == ["columns_exist"] and not first.checks[0].passed
+    assert [c.name for c in out.attempts[1].checks][:2] == ["columns_exist", "result_is_set"]
 
 
 def test_a_filter_that_matches_nothing_is_sent_back():
@@ -134,7 +152,7 @@ def test_too_heavy_asks_for_a_lighter_approach():
 
 
 def test_repeated_code_is_not_run_again_and_the_model_is_told():
-    model = ScriptedModel(WRONG_COLUMN, WRONG_COLUMN, GOOD_Q01)
+    model = ScriptedModel(LOST_COLUMN, LOST_COLUMN, GOOD_Q01)
     out = run_analyst(Q01, model=model)
     assert out.status == "ok" and out.fixes == 2
     second = out.attempts[1]
@@ -144,7 +162,7 @@ def test_repeated_code_is_not_run_again_and_the_model_is_told():
 
 
 def test_retry_limit_then_a_clear_failure():
-    model = ScriptedModel(*[WRONG_COLUMN] * (MAX_FIXES + 1))
+    model = ScriptedModel(*[LOST_COLUMN] * (MAX_FIXES + 1))
     out = run_analyst(Q01, model=model)
     assert out.status == "failed"
     assert len(model.calls) == MAX_FIXES + 1 == len(out.attempts)
@@ -184,7 +202,7 @@ def test_tokens_are_added_up():
 # --- context budget -----------------------------------------------------------
 
 def errors(n: int) -> list[str]:
-    return [f"```python\nattempt_{i} = 1\nresult = load_table('sales_lines')['col_{i}'].sum()\n```"
+    return [f"```python\nattempt_{i} = 1\nresult = load_table('sales_lines')['revenue'].sum() + undefined_{i}\n```"
             for i in range(n)]
 
 
@@ -194,12 +212,13 @@ def test_fix_prompts_do_not_grow_with_attempts():
     sizes = [estimate_tokens(c["messages"]) for c in model.calls]
     # every fix call has 2 messages: system + one user message, no history
     assert all(len(c["messages"]) == 2 for c in model.calls)
-    # only one short line per earlier error is added
-    assert sizes[3] - sizes[1] < 60
+    # the 3rd fix adds only 2 earlier-error lines, each at most 300 characters (~75 tokens)
+    assert sizes[3] - sizes[1] <= 2 * 300 // 4 + 10
+    assert sizes[3] - sizes[2] < sizes[1] - sizes[0]       # far less than resending a call
     last = model.prompt(3)
     assert "attempt_2 = 1" in last                       # latest code
     assert "attempt_0 = 1" not in last and "attempt_1 = 1" not in last   # older code is not
-    assert "attempt 1: KeyError" in last and "attempt 2: KeyError" in last
+    assert "attempt 1: NameError" in last and "attempt 2: NameError" in last
 
 
 def test_system_prompt_is_the_same_on_every_call():
@@ -256,6 +275,11 @@ def df(columns, rows):
     (df(["stock_code", "net_revenue"], [["a", -10.0], ["b", 3.0]]), "negative total"),
     (df(["country", "net_revenue"], [["x", None], ["y", None]]), "all values missing"),
     ({"type": "other", "repr": "<object>"}, "must be a number"),
+    # gross - returns for a customer with no returns: NaN instead of the gross (2.2, q16)
+    (df(["customer_id", "net_revenue"], [[1, 5.0], [2, None]]), "1 missing values"),
+    # a total copied onto every month (2.3, q04 with rules off)
+    (df(["month", "net_revenue"], [["2009-12", 19643861.637], ["2011-01", 19643861.637],
+                                   ["2010-01", 19643861.637]]), "same net_revenue"),
 ])
 def test_after_checks_catch_impossible_results(result, problem):
     assert problem in check_result(result)
@@ -263,23 +287,28 @@ def test_after_checks_catch_impossible_results(result, problem):
 
 @pytest.mark.parametrize("result", [
     {"type": "scalar", "value": 497.11},
+    df(["month", "net_revenue"], [["2011-01", 5.0], ["2011-02", 5.0]]),   # 2 equal rows can happen
+    # found on real correct answers (2.3): blank returns = no returns; a constant context column
+    df(["month", "returns_value", "net_revenue"], [["2011-01", None, 5.0], ["2011-02", 1.0, 7.0]]),
+    df(["customer_id", "net_revenue", "excluded_revenue"],
+       [[1, 9.0, 0.0], [2, 8.0, 0.0], [3, 7.0, 0.0]]),
     {"type": "json", "value": {"net_revenue": 18927399.07, "gross_sales": 19643861.64}},
     {"type": "json", "value": {"return_rate_pct": 3.65, "returns_value": 716462.57}},
     # one product returned more than sold within the data is possible
     df(["stock_code", "net_revenue"], [["a", -10.0], ["b", 300.0]]),
-    df(["month", "net_revenue"], [["2011-01", 5.0], ["2011-02", None]]),
+    df(["month", "net_revenue", "customer_id"], [["2011-01", 5.0, None], ["2011-02", 7.0, 12]]),
 ])
 def test_after_checks_accept_sane_results(result):
     assert check_result(result) is None
 
 
 def test_problem_kinds_follow_the_sandbox():
-    assert problem_from_run(TIMEOUT).kind == "too_heavy"
-    assert problem_from_run(CRASH).kind == "sandbox"
-    assert problem_from_run(OK) is None
+    assert problem_from_run(TIMEOUT)[0].kind == "too_heavy"
+    assert problem_from_run(CRASH)[0].kind == "sandbox"
+    assert problem_from_run(OK)[0] is None
     bug = SandboxResult("error", "bug", stdout="", error_type="KeyError", message="'x'",
                         line=2, source_line="df['x']", traceback="KeyError: 'x'")
-    p = problem_from_run(bug)
+    p, _ = problem_from_run(bug)
     assert p.kind == "bug" and p.summary == "KeyError at line 2: df['x']: 'x'"
 
 

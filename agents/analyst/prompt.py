@@ -13,7 +13,9 @@ Sandbox output is trimmed before it goes into a prompt; the full output is
 kept in the AnalystResult for the Reviewer and Writer.
 
 The system prompt is identical on every call, which also lets providers
-that cache prompt prefixes reuse it.
+that cache prompt prefixes reuse it. It is assembled by the rules layer's
+prompt builder (rules/prompts.py): base prompt from prompts/analyst.md, then
+the plan's tables, data rules and definitions from data/dictionary.yaml.
 """
 
 import json
@@ -21,6 +23,7 @@ import math
 from dataclasses import dataclass, field
 
 from data import dictionary
+from rules import prompts
 
 TRACEBACK_LINES = 10   # last ~10 lines of a traceback are where the cause is
 RESULT_ROWS = 20       # shape + first 20 rows of a DataFrame result
@@ -35,7 +38,7 @@ class AnalystTask:
     steps: list[str]
     tables: list[str]
     output: str = ""                                       # what `result` should look like
-    rules: list[str] = field(default_factory=list)         # names from dictionary.yaml rules
+    rules: list[str] = field(default_factory=list)         # data rules: rules.prompts.modules_for_question()
     definitions: list[str] = field(default_factory=list)   # names from dictionary.yaml definitions
     feedback: str | None = None   # Reviewer's reason when the analysis was sent back (step 2.6)
 
@@ -47,37 +50,6 @@ class Problem:
     summary: str     # one line, for the "earlier attempts" list
     details: str     # trimmed details for the next fix call
 
-
-BASE = """\
-You are the Analyst in a data-analysis team. You write Python (pandas) code that \
-answers one question about an online retailer's sales data, by following a plan.
-
-How your code runs:
-- In a sandbox with no internet and no files of its own. Already available: `pd` \
-(pandas), `np` (numpy), and `load_table(name)`, which returns one of the tables \
-below as a DataFrame. Do not read files or import other libraries.
-- Tables are NOT variables. Load each table you need once, at the start: \
-`sales = load_table('sales_lines')`.
-- Put the answer in a variable named `result`: a number, a dict of named numbers, \
-or a DataFrame. Printing is not enough.
-- Limits: 30 seconds and 1 GB of memory. Select the columns you need right after \
-loading a table, and aggregate before sorting or joining.
-- Percentages: numbers from 0 to 100, with names ending in _pct.
-- Money is in GBP. Do not round; the report formats the numbers.
-
-Example of the style (net revenue per value of some column KEY):
-```python
-sales = load_table('sales_lines')[['KEY', 'revenue']]
-returns = load_table('return_lines')[['KEY', 'returns_value']]
-table = pd.DataFrame({
-    'gross_sales': sales.groupby('KEY')['revenue'].sum(),
-    'returns_value': returns.groupby('KEY')['returns_value'].sum(),
-}).fillna(0)
-table['net_revenue'] = table['gross_sales'] - table['returns_value']
-result = table.sort_values('net_revenue', ascending=False).reset_index()
-```
-
-Reply with exactly one ```python code block and nothing else."""
 
 INSTRUCTIONS = {
     "bug": "Fix the code. Keep what worked and change what caused the problem.",
@@ -111,16 +83,6 @@ def data_section(tables: list[str]) -> str:
     return "\n".join(lines).rstrip()
 
 
-def rules_section(rules: list[str]) -> str:
-    known = dictionary.load()["rules"]
-    unknown = [r for r in rules if r not in known]
-    if unknown:
-        raise ValueError(f"unknown rules {unknown}; see 'rules' in data/dictionary.yaml")
-    if not rules:
-        return ""
-    return "Data rules:\n" + "\n".join(f"- {' '.join(known[r]['text'].split())}" for r in rules)
-
-
 def definitions_section(names: list[str]) -> str:
     known = dictionary.definitions()
     unknown = [n for n in names if n not in known]
@@ -134,9 +96,9 @@ def definitions_section(names: list[str]) -> str:
 
 
 def system_prompt(task: AnalystTask) -> str:
-    parts = [BASE, data_section(task.tables), rules_section(task.rules),
-             definitions_section(task.definitions)]
-    return "\n\n".join(p for p in parts if p)
+    """Base prompt (prompts/analyst.md) + the plan's tables + data rules + definitions."""
+    return prompts.assemble(prompts.base("analyst"), data_section(task.tables),
+                            prompts.rules_text(task.rules), definitions_section(task.definitions))
 
 
 def task_text(task: AnalystTask) -> str:
@@ -145,7 +107,7 @@ def task_text(task: AnalystTask) -> str:
     if task.output:
         lines += ["", f"Set `result` to: {task.output}"]
     if task.feedback:
-        lines += ["", f"A reviewer rejected an earlier analysis because: {task.feedback}"]
+        lines += ["", prompts.module("retry", reason=task.feedback)]
     return "\n".join(lines)
 
 

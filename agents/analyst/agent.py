@@ -11,10 +11,14 @@ what each call sends (the context budget), every call goes through the model
 layer (provider from config, tokens and cost logged), and the loop is easy to
 test with a scripted model.
 
-    write code --> run in sandbox --> ok and sane? --> done
-        ^                               | no
-        +---- fix call (at most 3) <----+ latest code + problem + its kind
-                                          + one line per earlier problem
+    write code --> columns exist? --> run in sandbox --> ok and sane? --> done
+        ^               | no                                | no
+        +---- fix call (at most 3) <------------------------+ latest code + problem
+                                          + its kind + one line per earlier problem
+
+The checks before and after running are the Analyst's own (checks.py), run
+through the rules layer's checks framework; with the rules switched off,
+only the essential ones run.
 """
 
 import re
@@ -22,12 +26,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from agents.analyst.checks import problem_from_run
+from agents.analyst.checks import problem_before_run, problem_from_run
 from agents.analyst.prompt import (AnalystTask, Problem, estimate_tokens,
                                    first_messages, fix_messages)
 from agents.model_layer import CallLog, complete
 from mcp_servers.sandbox import runner
 from mcp_servers.sandbox.runner import SandboxResult
+from rules import switch
+from rules.checks import CheckResult
 
 MAX_FIXES = 3              # NFR-12: at most 3 fix attempts after the first try
 FIX_REASONING = "low"      # fixing an error needs less thinking than the first plan
@@ -48,6 +54,7 @@ class Attempt:
     cost_usd: float
     model_ms: int
     sandbox_ms: int
+    checks: list[CheckResult] = field(default_factory=list)   # rule checks that ran (for tracing)
 
 
 @dataclass
@@ -119,8 +126,10 @@ def run_analyst(
     run_id: str | None = None,
     log: CallLog | None = None,
     model: Callable = complete,
+    rules_on: bool | None = None,
 ) -> AnalystResult:
     """Answer `task` with code. Raises ModelError only if the model can't be reached at all."""
+    rules_on = switch.enabled() if rules_on is None else rules_on
     out = AnalystResult(status="failed", task=task)
     earlier: list[Problem] = []
 
@@ -136,7 +145,7 @@ def run_analyst(
         response = model("analyst", messages, reasoning_effort=effort,
                          run_id=run_id, step=step, profile=profile, log=log)
         code = extract_code(response.text)
-        run, problem, sandbox_ms = None, None, 0
+        run, problem, sandbox_ms, checks = None, None, 0, []
         repeated = next((a for a in out.attempts if code and a.code == code), None)
         if code is None:
             problem = _no_code_problem(response.text, response.finish_reason)
@@ -144,16 +153,20 @@ def run_analyst(
             # Same code, same failure: don't run it again, and say so plainly.
             problem = _repeat_problem(repeated)
         else:
-            started = time.monotonic()
-            run = run_code(code)
-            sandbox_ms = int((time.monotonic() - started) * 1000)
-            problem = problem_from_run(run)
+            problem, checks = problem_before_run(code, rules_on=rules_on)
+            if problem is None:   # only run code that passed the before-checks
+                started = time.monotonic()
+                run = run_code(code)
+                sandbox_ms = int((time.monotonic() - started) * 1000)
+                problem, after = problem_from_run(run, rules_on=rules_on)
+                checks += after
 
         out.attempts.append(Attempt(
             number=number, reply=response.text, code=code, run=run, problem=problem,
             prompt_tokens_estimate=estimate_tokens(messages),
             input_tokens=response.input_tokens, output_tokens=response.output_tokens,
             cost_usd=response.cost_usd, model_ms=response.latency_ms, sandbox_ms=sandbox_ms,
+            checks=checks,
         ))
 
         if problem is None:

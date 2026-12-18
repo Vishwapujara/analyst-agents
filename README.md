@@ -67,3 +67,18 @@ outside 0–100). Until the Planner exists, it is measured on hand-written plans
     ollama serve                              # in another terminal
     uv run python -m evals.analyst_check      # accuracy and tokens per question
 
+## Rules layer (Phase 2, step 2.3)
+
+`rules/` is all the plain code around the agents (no model): a **question
+classifier** and **early exit** (`classifier.py`, keywords from the data
+dictionary, whole words only), a **prompt builder** (`prompts.py`, base prompts
+in `prompts/`, data rules picked by the question's tags), a **checks framework**
+(`checks.py`: one shape, each agent its own before/after lists, every result
+recorded), a **column check** that reads code without running it (`columns.py`),
+and **adapters** that make only certain changes between agents (`adapters.py`:
+"UK" → `United Kingdom`, "2011" → 2011-01-01 to 2011-12-09). Anything needing a
+guess goes back to the agent. Switch it all off with `RULES=off`:
+
+    uv run python -m evals.analyst_check --modules classifier
+    RULES=off uv run python -m evals.analyst_check --modules classifier
+

@@ -120,10 +120,12 @@ tables:
 
 # Data rules: each has the keywords that point to it (question classifier,
 # step 2.3) and the text that goes into the Analyst's prompt module.
+# Keywords match whole words or whole phrases, case ignored ("net" does not
+# match "internet"). List plural forms separately.
 rules:
   use_sales_lines:
     tag: sales
-    keywords: [revenue, sales, sold, sell, spent, spend, order, orders, units, quantity, bestselling, best-selling, top products, aov, basket]
+    keywords: [revenue, sales, sold, sell, spent, spend, order, orders, units, quantity, bestselling, best-selling, top products, aov, basket, buy, bought, purchase, purchases, purchased, return rate]
     text: >-
       Use sales_lines for sales questions. It already excludes cancellations,
       adjustments, non-products, write-offs and zero-price lines; do not
@@ -149,7 +151,8 @@ rules:
       original sale was made; say so when reporting returns by period.
   cancelled_orders_stay_in_sales:
     tag: returns
-    keywords: [net, returns, after returns]
+    # 'revenue' too: revenue is net, so every revenue question needs return_lines
+    keywords: [net, returns, after returns, revenue]
     text: >-
       When an order is cancelled, the original sale stays in sales_lines and
       the cancellation appears in return_lines. That is why revenue must be
@@ -201,7 +204,8 @@ unanswerable:
     keywords: [marketing, channel, campaign, advertising, ad spend, traffic source, referral]
     reason: "The data has no information on marketing channels or campaigns."
   demographics:
-    keywords: [age, gender, income, demographic, demographics]
+    # not plain 'income': "what was our income?" means revenue (step 2.3)
+    keywords: [age, ages, gender, demographic, demographics, household income, income level, income bracket]
     reason: "The data has no customer demographics, only an ID and a country."
   out_of_range:
     keywords: []

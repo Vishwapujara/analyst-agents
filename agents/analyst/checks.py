@@ -1,17 +1,24 @@
-"""After-checks on the Analyst's run (step 2.2): turn a sandbox result into a
-Problem the Analyst can fix, or None when the result is usable.
+"""The Analyst's own checks (step 2.2, moved into the checks framework in 2.3).
 
-Code that ran without an error can still be wrong in an obvious way:
-  - no result, or an empty one (0 rows, None, NaN, or every number 0):
-    usually a filter that matched nothing, e.g. country == 'UK' when the
-    data says 'United Kingdom'
-  - a negative total for revenue, sales, returns, counts
-  - a percentage outside 0-100
+Before running the code:
+  columns_exist         every column it reads is in a loaded table or created
+                        by the code (catches invented names like 'Price')
+After running it (code that ran can still be obviously wrong):
+  result_is_set         essential: the code set `result`
+  result_type           essential: a number, a dict of named numbers, or a DataFrame
+  not_empty             0 rows, None, NaN, all values missing
+  not_all_zero          the sum of nothing is 0: a filter that matched no rows
+                        (country == 'UK') shows up as 0, not as "empty"
+  money_not_missing     a sales/revenue column with SOME missing values: tables
+                        combined without filling the gaps (2.3, from q16)
+  values_vary           3+ rows where EVERY money column is the same: a total
+                        copied onto every row (2.3, from q04 with rules off)
+  totals_not_negative   revenue, sales, returns, counts can't be negative in total
+  percentages_in_range  names with pct/percent/share/rate must be 0-100
 
-These checks are deliberately simple and only catch impossible results.
-Whether a plausible result answers the question is the Reviewer's job (2.6).
-Checks look at the names in the result, which is why the prompt asks for
-named numbers and _pct names.
+These only catch impossible results. Whether a plausible result answers the
+question is the Reviewer's job (2.6). They look at the names in the result,
+which is why the prompt asks for named numbers and _pct names.
 """
 
 import math
@@ -19,14 +26,15 @@ import math
 from agents.analyst.prompt import (STDOUT_CHARS, Problem, summarize_result,
                                    trim_tail, trim_traceback)
 from mcp_servers.sandbox.runner import SandboxResult
+from rules import columns
+from rules.checks import Check, CheckResult, first_failure, run_checks
 
 # Words in a name that mean "this can't be negative in total".
 NON_NEGATIVE = ("revenue", "sales", "returns", "spend", "spent", "order", "customer",
                 "count", "units", "quantity", "aov")
 PERCENT = ("pct", "percent", "share", "rate")
-# The sum of nothing is 0, so a filter that matched no rows shows up as a 0,
-# not as an empty result (e.g. country == 'UK'). A real answer of exactly 0
-# is rare in this data; if one comes up, the Reviewer will need to allow it.
+# A real answer of exactly 0 is rare in this data; if one comes up, the
+# Reviewer will need to allow it.
 ZERO = ("the result is 0, which usually means a filter matched no rows: "
         "check the filter values against the data (e.g. country names)")
 
@@ -48,52 +56,50 @@ def _name_kind(name: str) -> str | None:
     return None
 
 
-def _check_value(name: str, v) -> str | None:
-    if not _is_number(v) or _is_missing(v):
-        return None
-    kind = _name_kind(name)
-    if kind == "percent" and not 0 <= v <= 100:
-        return f"{name} = {v} is not a percentage from 0 to 100"
-    if kind == "non_negative" and v < 0:
-        return f"{name} = {v} is negative, which is impossible for a total"
-    return None
+def _named_values(result: dict) -> list[tuple[str, float]]:
+    """(name, number) pairs from a dict result."""
+    if result.get("type") == "json" and isinstance(result["value"], dict):
+        return [(k, v) for k, v in result["value"].items() if _is_number(v) and not _is_missing(v)]
+    return []
 
 
-def _check_dataframe(result: dict) -> str | None:
-    if result["shape"][0] == 0:
-        return "the result is empty (0 rows): check the filters against the real values in the data"
-    rows = result["rows"]  # the first 1000 rows (enough for a sanity check)
+def _numeric_columns(result: dict) -> list[tuple[str, list[float]]]:
+    """(column, numbers) from a DataFrame result (its first 1000 rows)."""
+    if result.get("type") != "dataframe":
+        return []
+    out = []
     for i, col in enumerate(result["columns"]):
-        values = [r[i] for r in rows if _is_number(r[i]) and not _is_missing(r[i])]
-        if not values:
-            if rows and all(_is_missing(r[i]) for r in rows):
-                return f"column {col} is empty (all values missing)"
-            continue
-        kind = _name_kind(col)
-        if kind == "percent" and any(not 0 <= v <= 100 for v in values):
-            bad = next(v for v in values if not 0 <= v <= 100)
-            return f"column {col} has {bad}, not a percentage from 0 to 100"
-        # Single rows can be negative (e.g. net revenue of a product returned
-        # more than sold within the data); the column's total cannot.
-        if kind == "non_negative" and sum(values) < 0:
-            return f"column {col} adds up to {sum(values)}, a negative total"
+        values = [r[i] for r in result["rows"] if _is_number(r[i]) and not _is_missing(r[i])]
+        if values:
+            out.append((col, values))
+    return out
+
+
+# --- before running ------------------------------------------------------------
+
+def columns_exist(code: str) -> str | None:
+    unknown = columns.unknown_columns(code)
+    return columns.explain(unknown, code) if unknown else None
+
+
+# --- after running (the value is the sandbox's `result`) ------------------------
+
+def result_is_set(result: dict | None) -> str | None:
+    return "the code did not set the variable `result`" if result is None else None
+
+
+def result_type(result: dict | None) -> str | None:
+    if result is not None and result.get("type") not in ("scalar", "json", "dataframe"):
+        return "`result` must be a number, a dict of named numbers, or a DataFrame"
     return None
 
 
-def check_result(result: dict | None) -> str | None:
-    """Return what is wrong with `result`, or None."""
+def not_empty(result: dict | None) -> str | None:
     if result is None:
-        return "the code did not set the variable `result`"
-    kind = result.get("type")
-    if kind == "scalar":
-        v = result["value"]
-        if _is_missing(v):
-            return "the result is empty (None or NaN): check the filters"
-        if _is_number(v) and v == 0:
-            return ZERO
         return None
-    if kind == "dataframe":
-        return _check_dataframe(result)
+    kind = result.get("type")
+    if kind == "scalar" and _is_missing(result["value"]):
+        return "the result is empty (None or NaN): check the filters"
     if kind == "json":
         v = result["value"]
         if v in ({}, [], None):
@@ -102,36 +108,141 @@ def check_result(result: dict | None) -> str | None:
             missing = [k for k, x in v.items() if _is_missing(x)]
             if missing:
                 return f"the result has empty values for {missing}: check the filters"
-            numbers = [x for x in v.values() if _is_number(x)]
-            if numbers and all(x == 0 for x in numbers):
-                return ZERO
-            for k, x in v.items():
-                problem = _check_value(k, x)
-                if problem:
-                    return problem
+    if kind == "dataframe":
+        if result["shape"][0] == 0:
+            return "the result is empty (0 rows): check the filters against the real values in the data"
+        rows = result["rows"]
+        for i, col in enumerate(result["columns"]):
+            if rows and all(_is_missing(r[i]) for r in rows):
+                return f"column {col} is empty (all values missing)"
+    return None
+
+
+MONEY = ("revenue", "sales", "returns", "spend", "spent", "value", "aov")
+
+
+def money_not_missing(result: dict | None) -> str | None:
+    """A money column with SOME missing values: usually two tables combined
+    without filling the gaps, e.g. gross - returns for a customer with no
+    returns gives NaN instead of the gross (seen in 2.2, q16)."""
+    if result is None or result.get("type") != "dataframe":
         return None
-    return "`result` must be a number, a dict of named numbers, or a DataFrame"
+    rows = result["rows"]
+    for i, col in enumerate(result["columns"]):
+        name = str(col).lower()
+        # A blank returns value just means "no returns"; a blank revenue or
+        # sales value means the arithmetic went wrong.
+        if "return" in name or not any(w in name for w in MONEY):
+            continue
+        missing = sum(_is_missing(r[i]) for r in rows)
+        if 0 < missing < len(rows):
+            return (f"column {col} has {missing} missing values: combining tables left gaps. "
+                    "Fill them with 0 before adding or subtracting, e.g. a.sub(b, fill_value=0)")
+    return None
 
 
-def problem_from_run(run: SandboxResult) -> Problem | None:
-    """What the Analyst is told about a run; None when it ran fine and passed the checks."""
+def values_vary(result: dict | None) -> str | None:
+    """Several rows with the SAME money value: a total copied onto every row
+    instead of computed per group (seen in 2.3, q04 with rules off: every month
+    had the all-time gross sales)."""
+    if result is None or result.get("type") != "dataframe" or result["shape"][0] < 3:
+        return None
+    money = [(c, v) for c, v in _numeric_columns(result)
+             if any(w in str(c).lower() for w in MONEY) and len(v) >= 3]
+    # Only when EVERY money column is constant: one constant context column
+    # (e.g. excluded_revenue next to varying net_revenue) is fine.
+    if money and all(len(set(v)) == 1 for _, v in money):
+        col, values = money[0]
+        return (f"every row has the same {col} ({values[0]}): a total was probably copied "
+                "to each row instead of computed per group")
+    return None
+
+
+def not_all_zero(result: dict | None) -> str | None:
+    if result is None:
+        return None
+    if result.get("type") == "scalar" and _is_number(result["value"]) and result["value"] == 0:
+        return ZERO
+    numbers = [v for _, v in _named_values(result)]
+    if numbers and all(v == 0 for v in numbers):
+        return ZERO
+    return None
+
+
+def totals_not_negative(result: dict | None) -> str | None:
+    if result is None:
+        return None
+    for name, v in _named_values(result):
+        if _name_kind(name) == "non_negative" and v < 0:
+            return f"{name} = {v} is negative, which is impossible for a total"
+    # Single rows can be negative (e.g. net revenue of a product returned
+    # more than sold within the data); the column's total cannot.
+    for col, values in _numeric_columns(result):
+        if _name_kind(col) == "non_negative" and sum(values) < 0:
+            return f"column {col} adds up to {sum(values)}, a negative total"
+    return None
+
+
+def percentages_in_range(result: dict | None) -> str | None:
+    if result is None:
+        return None
+    for name, v in _named_values(result):
+        if _name_kind(name) == "percent" and not 0 <= v <= 100:
+            return f"{name} = {v} is not a percentage from 0 to 100"
+    for col, values in _numeric_columns(result):
+        bad = next((v for v in values if not 0 <= v <= 100), None)
+        if _name_kind(col) == "percent" and bad is not None:
+            return f"column {col} has {bad}, not a percentage from 0 to 100"
+    return None
+
+
+BEFORE_RUN = [Check("columns_exist", columns_exist)]
+AFTER_RUN = [
+    Check("result_is_set", result_is_set, essential=True),
+    Check("result_type", result_type, essential=True),
+    Check("not_empty", not_empty),
+    Check("not_all_zero", not_all_zero),
+    Check("money_not_missing", money_not_missing),
+    Check("values_vary", values_vary),
+    Check("totals_not_negative", totals_not_negative),
+    Check("percentages_in_range", percentages_in_range),
+]
+
+
+def check_result(result: dict | None, *, rules_on: bool | None = True) -> str | None:
+    """The first problem with `result`, or None."""
+    failed = first_failure(run_checks(AFTER_RUN, result, rules_on=rules_on))
+    return failed.message if failed else None
+
+
+def problem_before_run(code: str, *, rules_on: bool | None = None) -> tuple[Problem | None, list[CheckResult]]:
+    results = run_checks(BEFORE_RUN, code, rules_on=rules_on)
+    failed = first_failure(results)
+    if failed is None:
+        return None, results
+    return Problem("bug", failed.message.split(": not in")[0], failed.message), results
+
+
+def problem_from_run(run: SandboxResult, *, rules_on: bool | None = None) -> tuple[Problem | None, list[CheckResult]]:
+    """What the Analyst is told about a run (None: fine), and the checks that ran."""
     stdout = f"Printed output (end):\n{trim_tail(run.stdout, STDOUT_CHARS)}" if run.stdout.strip() else ""
 
     if run.status == "ok":
-        problem = check_result(run.result)
-        if problem is None:
-            return None
+        results = run_checks(AFTER_RUN, run.result, rules_on=rules_on)
+        failed = first_failure(results)
+        if failed is None:
+            return None, results
         details = "\n".join(p for p in [summarize_result(run.result), stdout] if p)
-        return Problem("bug", f"ran, but {problem}", details)
+        return Problem("bug", f"ran, but {failed.message}", details), results
 
     if run.kind == "too_heavy":
         return Problem("too_heavy", f"{run.status}: {run.message}",
-                       f"Peak memory {run.peak_memory_mb:.0f} MB, ran {run.duration_ms / 1000:.1f} s.")
+                       f"Peak memory {run.peak_memory_mb:.0f} MB, ran {run.duration_ms / 1000:.1f} s."), []
 
     if run.kind == "sandbox":
-        return Problem("sandbox", f"the sandbox failed: {run.message}", trim_traceback(run.traceback))
+        return Problem("sandbox", f"the sandbox failed: {run.message}", trim_traceback(run.traceback)), []
 
     where = f" at line {run.line}: {run.source_line}" if run.line else ""
     summary = f"{run.error_type}{where}: {run.message}".strip()
     details = "\n".join(p for p in [trim_traceback(run.traceback), stdout] if p)
-    return Problem("bug", " ".join(summary.split())[:300], details)
+    return Problem("bug", " ".join(summary.split())[:300], details), []
