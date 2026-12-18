@@ -3,6 +3,8 @@
     uv run python -m evals.analyst_check                    # all plans, default profile
     uv run python -m evals.analyst_check --only q01,q03     # some of them
     uv run python -m evals.analyst_check --profile fast     # another model (config/models.yaml)
+    uv run python -m evals.analyst_check --modules classifier   # data rules picked by the rules layer
+    RULES=off uv run python -m evals.analyst_check --modules classifier   # no rules layer at all
     uv run python -m evals.analyst_check --only q01 --record tests/fixtures/llm/analyst
                                                             # save the model's replies for replay tests
 
@@ -25,6 +27,7 @@ import yaml
 from agents.analyst import AnalystResult, AnalystTask, run_analyst
 from agents.model_layer import ModelError, resolve
 from agents.model_layer.replay import recordings
+from rules import prompts, switch
 
 ROOT = Path(__file__).resolve().parents[1]
 PLANS = Path(__file__).with_name("analyst_plans.yaml")
@@ -101,16 +104,23 @@ def main() -> None:
     ap.add_argument("--only", help="comma-separated question ids")
     ap.add_argument("--profile", help="model profile from config/models.yaml")
     ap.add_argument("--record", metavar="DIR", help="save the model's replies here for replay tests")
+    ap.add_argument("--modules", choices=["plan", "classifier"], default="plan",
+                    help="data rules from the hand-written plan, or picked by the classifier (2.3)")
     args = ap.parse_args()
 
     settings = resolve("analyst", args.profile)
     tasks = load_tasks()
     if args.only:
         tasks = {q: tasks[q] for q in args.only.split(",")}
+    if args.modules == "classifier":
+        for task, _ in tasks.values():
+            task.rules = prompts.modules_for_question(task.question)
     gold = json.loads(GOLD.read_text())
     run_id = datetime.now().strftime("analyst-%Y%m%d-%H%M%S")
 
-    print(f"Analyst on {settings.provider}/{settings.model}, {len(tasks)} questions\n")
+    rules = "on" if switch.enabled() else "OFF"
+    print(f"Analyst on {settings.provider}/{settings.model}, {len(tasks)} questions, "
+          f"modules from {args.modules}, rules {rules}\n")
     print(f"{'q':4} {'ok':3} {'fixes':5} {'in tok':>7} {'out tok':>7} {'max in':>7} {'secs':>5}  detail")
     rows, saved = [], []
     for qid, (task, check) in tasks.items():
@@ -143,6 +153,7 @@ def main() -> None:
         RUNS.mkdir(exist_ok=True)
         path = RUNS / f"{run_id}.json"
         path.write_text(json.dumps({"model": f"{settings.provider}/{settings.model}",
+                                    "modules": args.modules, "rules": rules,
                                     "results": saved}, indent=2, default=str))
         print(f"details: {path.relative_to(ROOT)}")
 

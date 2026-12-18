@@ -385,6 +385,7 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - One giant prompt with every rule: wastes tokens on every call, and irrelevant rules confuse the model.
   - A separate full prompt per question type: combinations multiply (sales × customers × dates…), and shared text gets copied and drifts apart.
 - **Consequences:** the classifier's mistakes choose the wrong modules, so it has its own tests (tagged questions, 1.7). Each run records which modules were used (2.9).
+- **Built (Dec 18, 2026, step 2.3):** base prompts are text files in `prompts/` (`analyst.md`, `modules/retry.md`); data rules stay in `data/dictionary.yaml`, and a rule's tag decides which questions get it. Keywords match **whole words and phrases** ("net" ≠ "internet", "age" ≠ "average"). On the 30 eval questions the classifier finds every expected tag and exits early on exactly the 4 refusals; it adds 21 extra tags, mostly `returns` on revenue questions, on purpose (revenue is net, so it needs the returns rules). **First measurement** (Analyst only, 10 hand-written plans, qwen2.5-coder:7b, one run each, so ±1 question is noise): modules picked by the classifier 9/10 and 10/10 vs. 8–10/10 picked by hand, at ~+300 input tokens a call. **Rules off: 8/10, and both misses were *silent* wrong answers** (137% retention; every month given the same revenue) that the checks turn into a fix or a clear failure. Fewer tokens with rules off (17K vs. 21K) only because wrong answers aren't sent back: tokens must be read next to accuracy. The full with/without comparison is 2.10.
 
 ### ADR-8: Serverless here, containers (ECS) in the Incident Pipeline
 
@@ -471,6 +472,8 @@ Keep adding to this list all project. A rejected idea with its reason is as usef
 | Full eval every night and on every PR | ~4,000 runs a month; replaced by tiered testing (NFR-22) |
 | Judging a new agent output "better" because it differs from the old one | different isn't better; score against gold answers (2.11) |
 | Sending the whole conversation on every Analyst retry | tokens grow with the square of the calls; replaced by the context budget (2.2) |
+| "income" as a demographics keyword | "What was our income?" means revenue and would have been refused; demographics now needs "household income", "income level" (2.3) |
+| Checking analysis code only by its result | a correct-looking top answer can hide a bug: gross − returns left `NaN` for every customer or country without returns (3,453 of 5,875 customers), and the top 10 happened to all have returns. A rule now rejects blank revenue values; the rest is the Reviewer's job (2.6) |
 | Strands running the Analyst's tool loop | its loop keeps the history and bypasses our model layer; replaced by our own ~150-line loop (ADR-4, 2.2) |
 | Giving the analysis code `category` text columns | the model's normal pandas (`fillna(0)`, `groupby().sum()`, merges) broke on them; the sandbox's `load_table` returns plain strings (2.2) |
 | An LLM judge for numeric correctness | numbers are checked against gold answers and executed output; the judge is only for writing quality |
