@@ -4,6 +4,7 @@
 #   tags          what the question classifier (step 2.3) should tag it with
 #   kind          number | ranking | table | refusal (how the answer is scored)
 #   definition    the approved definition(s) it relies on (data/dictionary.yaml)
+#   tables        the tables a correct analysis needs (scores the Retriever, step 2.4)
 #   trap          what a naive analysis gets wrong (empty = straightforward)
 #   must_mention  facts the report must state (limitations, excluded rows)
 #
@@ -20,6 +21,7 @@ questions:
     tags: [sales]
     kind: number
     definition: [revenue]
+    tables: [sales_lines, return_lines]
     trap: "Summing order_lines counts bad debt and postage; sales_lines alone is gross, not revenue."
     must_mention: [revenue_breakdown]
 
@@ -28,6 +30,7 @@ questions:
     tags: [sales, dates]
     kind: number
     definition: [revenue]
+    tables: [sales_lines, return_lines]
     trap: "Returns must be filtered to 2010 too."
     must_mention: [revenue_breakdown]
 
@@ -36,6 +39,7 @@ questions:
     tags: [sales, dates]
     kind: number
     definition: [revenue]
+    tables: [sales_lines, return_lines]
     trap: "Filtering on 'UK' returns nothing; the value is 'United Kingdom'."
     must_mention: [revenue_breakdown, december_2011_partial]
 
@@ -45,6 +49,7 @@ questions:
     kind: ranking
     top_n: 1
     definition: [revenue, month]
+    tables: [sales_lines, return_lines]
     trap: "Grouping by month number alone merges Nov 2010 and Nov 2011."
 
   - id: q05
@@ -52,6 +57,7 @@ questions:
     tags: [sales, dates]
     kind: table
     definition: [revenue, month]
+    tables: [sales_lines, return_lines]
     trap: "December 2011 is only 9 days; it looks like a collapse."
     must_mention: [revenue_breakdown, december_2011_partial]
 
@@ -60,6 +66,7 @@ questions:
     tags: [sales, dates]
     kind: number
     definition: [revenue]
+    tables: [sales_lines, return_lines]
     trap: "Must say the month is partial (data ends 9 Dec). The 80,995-unit order and its cancellation are both on 9 Dec."
     must_mention: [revenue_breakdown, december_2011_partial]
 
@@ -69,6 +76,7 @@ questions:
     kind: ranking
     top_n: 1
     definition: [revenue]
+    tables: [sales_lines, return_lines]
     trap: "Ireland is spelled 'EIRE'."
 
   - id: q08
@@ -77,6 +85,7 @@ questions:
     kind: number
     tolerance: 0
     definition: [country_count]
+    tables: [sales_lines]
     trap: "'Unspecified' is not a country."
 
   - id: q09
@@ -85,6 +94,7 @@ questions:
     kind: ranking
     top_n: 5
     definition: [revenue]
+    tables: [sales_lines, return_lines]
     trap: "Without the non-product rule, 'Manual' and 'DOTCOM POSTAGE' make the list; ranking by gross puts PAPER CRAFT, LITTLE BIRDIE (fully cancelled order) at #4."
 
   - id: q10
@@ -93,6 +103,7 @@ questions:
     kind: ranking
     top_n: 5
     definition: [units_sold]
+    tables: [sales_lines, return_lines]
     trap: "Gross units put PAPER CRAFT, LITTLE BIRDIE (80,995 units, cancelled 12 minutes later) on top."
 
   - id: q11
@@ -101,6 +112,7 @@ questions:
     kind: number
     tolerance: 0
     definition: [units_sold]
+    tables: [sales_lines]
     trap: "Counting stock codes in order_lines includes postage, fees and never-sold codes."
 
   - id: q12
@@ -108,6 +120,7 @@ questions:
     tags: [sales]
     kind: number
     definition: [average_order_value]
+    tables: [sales_lines]
     trap: "Ambiguous term: must use and state the approved definition (FR-6). AOV uses gross sales."
     must_mention: [definition_average_order_value]
 
@@ -117,6 +130,7 @@ questions:
     kind: number
     tolerance: 0
     definition: [order_count]
+    tables: [sales_lines]
     trap: "Counting lines instead of invoices, or including C-invoices."
 
   - id: q14
@@ -125,6 +139,7 @@ questions:
     kind: ranking
     top_n: 1
     definition: [revenue]
+    tables: [sales_lines, return_lines]
     trap: ""
 
   - id: q15
@@ -133,6 +148,7 @@ questions:
     kind: ranking
     top_n: 5
     definition: []
+    tables: [sales_lines]
     trap: "Contains 'cost' but is about price, which the data has. Refusing is a failure."
 
   # --- Customers -----------------------------------------------------------
@@ -142,6 +158,7 @@ questions:
     kind: ranking
     top_n: 1
     definition: [customer_spend]
+    tables: [sales_lines, return_lines]
     trap: "Grouping missing IDs as one 'customer' puts it on top. By gross, customer 16446 (one cancelled order) is in the top 10."
     must_mention: [missing_customer_lines]
 
@@ -151,6 +168,7 @@ questions:
     kind: ranking
     top_n: 10
     definition: [customer_spend]
+    tables: [sales_lines, return_lines]
     trap: "Same as q16."
     must_mention: [missing_customer_lines]
 
@@ -160,6 +178,7 @@ questions:
     kind: number
     tolerance: 0
     definition: [customer]
+    tables: [sales_lines]
     trap: "Counting the missing ID as a customer, or counting customers who only cancelled."
 
   - id: q19
@@ -167,6 +186,7 @@ questions:
     tags: [customers, sales, returns]
     kind: number
     definition: [revenue]
+    tables: [sales_lines, return_lines]
     trap: "Share of lines is not share of revenue."
 
   - id: q20
@@ -175,6 +195,7 @@ questions:
     kind: number
     tolerance: 0
     definition: [order, customer]
+    tables: [sales_lines]
     trap: "Counting lines, or counting cancellation invoices as orders."
 
   - id: q21
@@ -182,6 +203,7 @@ questions:
     tags: [customers, dates]
     kind: number
     definition: [retention]
+    tables: [sales_lines]
     trap: ""
 
   - id: q22
@@ -189,6 +211,7 @@ questions:
     tags: [customers, dates]
     kind: table
     definition: [new_customer]
+    tables: [sales_lines]
     trap: "customers.first_invoice_date includes cancellations; first purchase must come from sales_lines. December is partial."
     must_mention: [december_2011_partial]
 
@@ -198,6 +221,7 @@ questions:
     tags: [returns]
     kind: number
     definition: [returns_value]
+    tables: [return_lines]
     trap: "Including non-products ('Manual', 'AMAZON FEE') doubles the figure; treating write-offs as returns."
 
   - id: q24
@@ -206,6 +230,7 @@ questions:
     kind: ranking
     top_n: 1
     definition: [returned_units]
+    tables: [return_lines]
     trap: "Negative quantities on normal invoices are write-offs, not returns."
 
   - id: q25
@@ -213,6 +238,7 @@ questions:
     tags: [returns, sales]
     kind: number
     definition: [return_rate]
+    tables: [sales_lines, return_lines]
     trap: "Ambiguous: must use and state the approved definition."
     must_mention: [definition_return_rate]
 
@@ -221,6 +247,7 @@ questions:
     tags: [sales, dates]
     kind: number
     definition: [gross_sales]
+    tables: [sales_lines]
     trap: "Explicitly asks for gross: subtracting returns here is wrong."
     must_mention: [december_2011_partial]
 

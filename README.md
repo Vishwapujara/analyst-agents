@@ -82,3 +82,19 @@ guess goes back to the agent. Switch it all off with `RULES=off`:
     uv run python -m evals.analyst_check --modules classifier
     RULES=off uv run python -m evals.analyst_check --modules classifier
 
+
+## Retriever and catalog search (Phase 2, step 2.4)
+
+`agents/retriever/` picks the tables, data rules and candidate definitions a
+question needs, **with no model** (design.md ADR-11): tables from the data rules
+whose keywords match, definitions from **catalog search** (`mcp_servers/catalog/`,
+BM25 written by hand over one document per table, column, rule and definition),
+and "unsure" flags when nothing matched. An after-check confirms every name it
+returns exists in the dictionary. The catalog is also an MCP server
+(`search_catalog`, `describe_table`) for any model-based agent.
+
+    uv run python -m evals.retriever_check            # 26 eval + 18 tricky questions, 0 tokens
+    uv run python -m mcp_servers.catalog.server       # the MCP server (stdio)
+
+Measured: every needed table on all 26 answerable eval questions; 10 of 18
+tricky phrasings (`evals/retriever_tricky.yaml`), with the misses explained in ADR-11.

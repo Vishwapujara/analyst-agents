@@ -122,9 +122,12 @@ tables:
 # step 2.3) and the text that goes into the Analyst's prompt module.
 # Keywords match whole words or whole phrases, case ignored ("net" does not
 # match "internet"). List plural forms separately.
+# A rule's tables are the tables a question that matches it needs (the
+# Retriever, step 2.4); [] = the rule is about how to use data, not which.
 rules:
   use_sales_lines:
     tag: sales
+    tables: [sales_lines]
     keywords: [revenue, sales, sold, sell, spent, spend, order, orders, units, quantity, bestselling, best-selling, top products, aov, basket, buy, bought, purchase, purchases, purchased, return rate]
     text: >-
       Use sales_lines for sales questions. It already excludes cancellations,
@@ -132,6 +135,7 @@ rules:
       re-filter or use order_lines for sales.
   revenue_is_net:
     tag: sales
+    tables: [sales_lines, return_lines]
     keywords: [revenue, sales, earned, made, income, turnover, spent, spend, top, best, most]
     text: >-
       "Revenue" means NET revenue: sales_lines.revenue minus
@@ -142,7 +146,8 @@ rules:
       asks for gross or "before returns".
   cancellations:
     tag: returns
-    keywords: [return, returns, returned, refund, cancel, cancelled, cancellation, net]
+    tables: [return_lines]
+    keywords: [return, returns, returned, refund, refunds, cancel, cancelled, cancellation, net]
     text: >-
       Use return_lines for returns: product lines of cancellation invoices
       (invoice starts with 'C'), with positive quantities and amounts.
@@ -151,6 +156,7 @@ rules:
       original sale was made; say so when reporting returns by period.
   cancelled_orders_stay_in_sales:
     tag: returns
+    tables: [return_lines]
     # 'revenue' too: revenue is net, so every revenue question needs return_lines
     keywords: [net, returns, after returns, revenue]
     text: >-
@@ -159,6 +165,7 @@ rules:
       net: e.g. an order of 80,995 units cancelled 12 minutes later nets to 0.
   missing_customers:
     tag: customers
+    tables: [sales_lines]
     keywords: [customer, customers, client, clients, buyer, buyers, spent, retention, repeat, loyal, new customers]
     text: >-
       About 22% of sales lines have no customer_id. For customer-level answers,
@@ -166,6 +173,7 @@ rules:
       excluded. Never treat missing IDs as one customer.
   non_products:
     tag: sales
+    tables: [sales_lines]
     keywords: [product, products, item, items, stock code, bestselling]
     text: >-
       Postage (POST, DOT, C2), fees (BANK CHARGES, AMAZONFEE, CRUK), manual
@@ -174,18 +182,21 @@ rules:
       already excludes them.
   date_coverage:
     tag: dates
+    tables: []
     keywords: [year, month, monthly, week, weekly, day, daily, quarter, "2009", "2010", "2011", december, trend, over time, seasonal, when]
     text: >-
       Data covers 2009-12-01 to 2011-12-09. December 2011 is a partial month
       (9 days); say so when it appears. Use invoice_date for all periods.
   country_names:
     tag: sales
+    tables: []
     keywords: [uk, britain, england, ireland, usa, america, country, countries]
     text: >-
       Country values are spelled out: 'United Kingdom' (not 'UK'), 'EIRE'
       (Ireland), 'USA', 'RSA' (South Africa). 'Unspecified' is not a country.
   duplicate_lines:
     tag: sales
+    tables: []
     keywords: []
     text: >-
       11,812 lines that repeated an earlier line exactly (same invoice,

@@ -1,0 +1,102 @@
+# Tricky phrasings for the Retriever (step 2.4), written BEFORE the Retriever
+# was built, so its keyword lists and thresholds were not tuned to pass them.
+# They decide whether a model fallback is worth its tokens: a case the rules
+# get wrong here is a case a model might rescue.
+#
+#   tables        the tables a correct analysis needs (scored by recall: a
+#                 missing table is a wrong answer, an extra one only costs tokens)
+#   not_in_data   true = the question needs data we don't have; the Retriever
+#                 should NOT be confident about it (it should flag "unsure")
+#   why           what makes it tricky
+
+questions:
+  - id: t01
+    question: "How did we do with the stuff people sent back?"
+    tables: [return_lines]
+    why: "no keyword: 'sent back' means returns"
+
+  - id: t02
+    question: "What did shoppers in Germany pay us in total?"
+    tables: [sales_lines, return_lines]
+    why: "'pay us' means revenue; 'shoppers' means customers; no keyword"
+
+  - id: t03
+    question: "Which items moved the most units?"
+    tables: [sales_lines, return_lines]
+    why: "'moved' means sold; units sold are net"
+
+  - id: t04
+    question: "Who is our biggest account?"
+    tables: [sales_lines, return_lines]
+    why: "'account' means customer, 'biggest' means by revenue"
+
+  - id: t05
+    question: "How much money came in during 2011?"
+    tables: [sales_lines, return_lines]
+    why: "'money came in' means revenue; only the year is a keyword"
+
+  - id: t06
+    question: "What was turnover last year?"
+    tables: [sales_lines, return_lines]
+    why: "'turnover' is a revenue synonym (a listed keyword)"
+
+  - id: t07
+    question: "How many invoices were cancelled?"
+    tables: [orders]
+    why: "counting cancellation invoices is an orders question, not returned products"
+
+  - id: t08
+    question: "Which stock codes are postage or fees, not products?"
+    tables: [products]
+    why: "needs products.product_type; 'products' alone points to sales_lines"
+
+  - id: t09
+    question: "What's the most popular product among German buyers?"
+    tables: [sales_lines, return_lines]
+    why: "'popular' means sold most; 'buyers' means customers"
+
+  - id: t10
+    question: "How many stock write-offs were there?"
+    tables: [order_lines]
+    why: "write-offs exist only in order_lines"
+
+  - id: t11
+    question: "When did each customer first buy from us?"
+    tables: [sales_lines]
+    why: "first purchase must come from sales_lines, not customers.first_invoice_date"
+
+  - id: t12
+    question: "What's the average basket size?"
+    tables: [sales_lines]
+    why: "'basket' means order"
+
+  - id: t13
+    question: "Which countries have the most clients?"
+    tables: [sales_lines]
+    why: "'clients' means customers"
+
+  - id: t14
+    question: "Show me refunds by month"
+    tables: [return_lines]
+    why: "'refunds' means returns"
+
+  - id: t15
+    question: "Which customers have bought from more than one country?"
+    tables: [sales_lines]
+    why: "could use customers.country_count, but sales_lines answers it directly"
+
+  # Need data we don't have, worded so the early exit's keywords miss them
+  - id: t16
+    question: "How much did we earn after paying our suppliers?"
+    not_in_data: true
+    why: "needs costs; no 'profit' or 'margin' keyword"
+
+  - id: t17
+    question: "Did rainy weather affect our sales?"
+    not_in_data: true
+    why: "no weather data, but 'sales' is a strong keyword"
+
+  - id: t18
+    question: "Which warehouse ships the most orders?"
+    not_in_data: true
+    why: "no warehouse data, but 'orders' is a keyword"

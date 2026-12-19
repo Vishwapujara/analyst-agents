@@ -105,15 +105,17 @@ Monthly with tiered testing (~435 eval runs + your questions): **~$1.50**, so $3
 | Agent | Normal run | Bad run (3 fixes + 1 send-back) | Worst case allowed by the limits | Why |
 |---|---|---|---|---|
 | Planner | 1 | 1 | 1 | one call returns the plan as JSON |
-| Retriever | 2 | 2 | 2 | call 1 asks the catalog-search tool; call 2 picks tables and columns from the results |
+| Retriever | ~~2~~ **0** | ~~2~~ **0** | ~~2~~ **0** | planned: call 1 asks the catalog-search tool, call 2 picks tables. **Measured in 2.4: rules + catalog search find every needed table with no model (design.md ADR-11)** |
 | Analyst | 2 | 8 | 15 | normal: write code → read the result. Bad: 1 + 3 fixes + 1 to finish = 5, then after the send-back 3 more. Worst: (1 + 3 fixes + 1) × 3 attempts |
 | Reviewer | 1 | 2 | 3 | once per Analyst attempt |
 | Writer | 1 | 1 | 1 | one call writes the report |
-| **Total** | **7** | **14** | **22** | |
+| **Total** | **~~7~~ 5** | **~~14~~ 12** | **~~22~~ 20** | |
 
 **Check:** yes. Even the worst case the other limits allow (3 fixes, 2 send-backs) is **22 calls**, under the ~25 cap. So the 25-call cap is a **backstop**: it only triggers if a loop limit has a bug. Keep it.
 
-**Insight:** the Analyst is 2 of 7 calls in a normal run but 8 of 14 in a bad one. **The fix-the-error loop is where runs get expensive.**
+*Updated Dec 18, 2026 (2.4): the Retriever needs no model, so 2 calls fewer per run. The time and cost tables below still assume the original 7 / 14 / 22; they are slightly high, which is the safe direction.*
+
+**Insight:** the Analyst is 2 of 7 calls in a normal run but 8 of 14 in a bad one (2 of 5 and 8 of 12 without the Retriever's calls). **The fix-the-error loop is where runs get expensive.**
 
 ---
 
@@ -124,7 +126,7 @@ Monthly with tiered testing (~435 eval runs + your questions): **~$1.50**, so $3
 | Agent | Input tokens per call | Output tokens per call (incl. thinking) | What's in the input |
 |---|---|---|---|
 | Planner | ~2,500 | ~1,000 | base prompt 1,500 + dictionary summary 800 + question |
-| Retriever | ~2,000, then ~3,500 | ~500 each | prompt + plan; 2nd call adds the search results |
+| Retriever | ~~~2,000, then ~3,500~~ **0** | ~~~500 each~~ **0** | planned: prompt + plan, then the search results. **No model since 2.4 (ADR-11)** |
 | Analyst (1st call) | ~5,000 | ~2,000 | prompt 2,000 + data-rule modules 800 + plan 400 + table schemas 1,500 |
 | Analyst (each later call) | previous + ~2,500 (7,500, 10,000, 12,500, 15,000…) | ~1,500 | **everything before is resent**, plus the last code (~600) and its output or error (~1,000) |
 | Reviewer | ~5,000 | ~1,000 | question + plan + code + results + rules |
