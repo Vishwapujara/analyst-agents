@@ -23,25 +23,21 @@ flowchart TD
     CLS --> UNANS{"Clearly unanswerable? e.g. profit, cost, margin"}
     UNANS -- yes --> CANT(["🚫 Can't answer, with reason (FR-4)"])
 
+    UNANS -- no --> RB
+
+    subgraph RET ["Status: finding data (no model, decided in 2.4, ADR-11)"]
+        RB("Rules: Retriever = data rules' tables + catalog search (BM25) for definitions") --> RCHK{"After-check: every table, column and definition exists in the dictionary"}
+    end
+    RCHK -- "passes, with any unsure flags (e.g. no keyword matched)" --> PB
+
     subgraph PLAN ["Status: planning"]
-        PB("Rules: build prompt = base + modules for the tags") --> PL["Planner LLM"]
-        PL --> PCHK{"After-checks: valid JSON, required fields, approved definitions only"}
+        PB("Rules: build prompt = base + modules for the tags + the chosen tables") --> PL["Planner LLM"]
+        PL --> PCHK{"After-checks: valid JSON, required fields, approved definitions only, tables exist"}
         PCHK -- "fails, 1 retry left" --> PL
     end
-    UNANS -- no --> PB
-    PCHK -- "plan says: not answerable" --> CANT
+    PCHK -- "plan says: not answerable (e.g. no data on weather)" --> CANT
     PCHK -- "fails again" --> FAIL(["❌ Failed, with reason (FR-5)"])
-    PCHK -- passes --> CP1("💾 plan saved")
-
-    subgraph RET ["Status: finding data"]
-        RB("Rules: keyword pre-selection of likely tables") --> RL["Retriever LLM + catalog-search tool"]
-        RL --> RCHK{"After-check: every table and column exists in the dictionary"}
-        RCHK -- "invented column, 1 retry left: told which one" --> RL
-    end
-    CP1 --> RB
-    RCHK -- "data needed is not in the dataset" --> CANT
-    RCHK -- "fails again" --> FAIL
-    RCHK -- passes --> CP2("💾 tables and columns saved")
+    PCHK -- passes --> CP1("💾 plan, tables and columns saved")
 
     subgraph ANA ["Status: analyzing"]
         AB("Rules: prompt modules, e.g. sales → use sales_lines") --> AL["Analyst LLM writes pandas code"]
@@ -54,7 +50,7 @@ flowchart TD
         EK -- "too slow or out of memory: needs a lighter approach, e.g. aggregate first" --> FIX
         FIX -- "yes: send latest code + error + its kind + 1-line list of earlier errors" --> AL
     end
-    CP2 --> AB
+    CP1 --> AB
     FIX -- no --> FAIL
     ACHK -- yes --> CP3("💾 code and results saved")
 
@@ -91,7 +87,7 @@ flowchart TD
 | Question classifier + early exit | rules | FR-4, cost: unanswerable questions cost no model calls |
 | Prompt built from modules | rules | NFR-2: the right data rules for each question; fewer tokens |
 | Planner + plan checks | LLM + rules | FR-6: approved definitions only |
-| Retriever + column-existence check | LLM + rules | NFR-4: catches invented tables and columns |
+| Retriever + name-existence check | rules (no model, ADR-11) | NFR-4: the Analyst gets the tables it needs; any table or column named later is checked against the dictionary |
 | Analyst + sandbox + fix loop | LLM + code | NFR-1: numbers come from executed code; NFR-11: generated code is isolated |
 | Output sanity checks | rules | NFR-2, NFR-3: catch nonsense before review |
 | Reviewer (rules first, then LLM) | rules + LLM | NFR-2, NFR-3: a second check on logic; FR-5: no unverified answers |
@@ -106,7 +102,7 @@ flowchart TD
 
 | Retry | Limit | Why that limit |
 |---|---|---|
-| Format retry (Planner, Retriever, Writer) | 1 | a second wrong format usually means a prompt bug, not bad luck |
+| Format retry (Planner, Writer) | 1 | a second wrong format usually means a prompt bug, not bad luck |
 | Fix-the-error loop (Analyst) | 3 | most code errors are fixed in 1–2 tries; tokens grow with the square of the calls |
 | Reviewer send-back | 2 in total | goes to the stage that caused the problem: the Analyst (analysis) or the Planner (plan) |
 
@@ -114,9 +110,9 @@ flowchart TD
 
 | Question | Path | Ending |
 |---|---|---|
-| "What was total revenue in the UK in 2011?" (normal) | classifier: sales + dates → Planner (revenue = Quantity × Price, Country = United Kingdom, 2011) → Retriever (`sales_lines`) → Analyst → sandbox → Reviewer approves → Writer. If the code filters on "UK" (the data says "United Kingdom"), the result is empty, so the sanity check sends it round the fix loop once. The report notes the data ends on 9 Dec 2011 | ✅ Done |
+| "What was total revenue in the UK in 2011?" (normal) | classifier: sales + dates → Retriever (`sales_lines`, `return_lines`: revenue is net) → Planner (net revenue, Country = United Kingdom, 2011) → Analyst → sandbox → Reviewer approves → Writer. If the code filters on "UK" (the data says "United Kingdom"), the result is empty, so the sanity check sends it round the fix loop once. The report notes the data ends on 9 Dec 2011 | ✅ Done |
 | "Which customer spent the most?" (trap) | classifier: customers + sales, so both modules apply ("use `sales_lines`"; "exclude rows with no customer ID and report how many"). If the code groups the ~243K rows with no ID as "Unknown", that becomes the top "customer"; the Reviewer's rule check rejects it (cause: analysis) → Analyst restarts → approved. The report states the excluded count | ✅ Done, possibly after 1 send-back |
-| "What was our profit margin in 2011?" (unanswerable) | classifier sees "profit", "margin" → early exit, 0 model calls. A reworded version ("how much did we make after costs?") is caught by the Planner, or by the Retriever finding no cost column: three safety nets | 🚫 Can't answer |
+| "What was our profit margin in 2011?" (unanswerable) | classifier sees "profit", "margin" → early exit, 0 model calls. A reworded version ("how much did we earn after paying our suppliers?") is caught by the Planner, which sees the tables have no cost column: two safety nets. *(Was three: a model-based Retriever was planned as another, dropped in 2.4, ADR-11)* | 🚫 Can't answer |
 
 **Rules can be wrong too:** "Which products cost customers the most?" contains "cost" but is about **price**, which the data has. That's why the early exit is only for *clearly* unanswerable questions; unclear ones go to the Planner. Add a question like this to the eval set (a false refusal is a failure too).
 
@@ -426,6 +422,34 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - Net only, no breakdown: correct, but hides how the number was reached (principle: every assumption is shown).
 - **Consequences:** every revenue question needs two tables, so the Analyst's prompt module must say so (dictionary rule `revenue_is_net`). Returns are dated when they happen, not when the original sale was made (the data doesn't link them), so a period's net revenue can include returns of earlier sales; reports say so.
 
+### ADR-11: The Retriever is rules + catalog search, no model *(decided Dec 18, 2026, step 2.4)*
+
+- **Context:** the plan had a Retriever LLM with a catalog-search tool: 2 calls and ~6,500 tokens per question (more than the Analyst's first call, ~1,000), close to Groq's free limit of 8,000 tokens a minute. The catalog is 6 tables, 45 columns, 9 rules and 17 definitions. Before paying for a model, measure what rules alone do.
+- **Decision:** the Retriever is plain code, 0 tokens (`agents/retriever/`):
+  1. tables from the data rules whose keywords are in the question (each rule lists its tables in `data/dictionary.yaml`)
+  2. candidate definitions from **catalog search** (BM25 over one document per table, column, rule and definition, in memory: `mcp_servers/catalog/search.py`), plus the definitions and tables their formulas use
+  3. **unsure** flags (no keyword matched; no table found, so the best search match is a flagged guess) are passed on
+  4. after-check: every table, column, rule and definition named exists (essential, so it runs with the rules off too; it guards whatever the Planner or a model names later)
+  
+  It runs **before** the Planner (it needs only the question), so the Planner plans with the right tables. The catalog is also served as an MCP server (`search_catalog`, `describe_table`) for any model-based agent or framework.
+- **Measured** (`uv run python -m evals.retriever_check`):
+
+  | | Eval questions (30) | Tricky phrasings (18, written before the code) |
+  |---|---|---|
+  | right | 30/30 | 10/18 |
+  | needed tables found (recall) | 40/40 | 13/21 |
+  | extra tables | 4 | 9 |
+  | wrong and NOT flagged | 0 | 4 |
+
+  The 8 tricky misses: 4 are **flagged** (no catalog word: "stuff people sent back", "pay us", "biggest account", "money came in"); 4 are **wrong but sure** ("invoices cancelled" needs `orders`, "postage or fees" needs `products`, and two need data we don't have: weather, warehouses). A model fallback that runs only when the rules are unsure could rescue at most the first 4 (and 0 of the 26 eval questions); the other 4 would need a model on **every** question.
+- **Alternatives:**
+  - Retriever LLM with the search tool (the plan): ~6,500 tokens a question, for at most 4 of 18 tricky questions.
+  - Cascade (rules first, model only when unsure): same ceiling of 4/18; deferred. The Planner, which calls a model anyway, gets the unsure flags and can choose tables itself at no extra call; whether it also gets the `search_catalog` tool then is decided in 2.5, by measurement.
+  - Embeddings instead of BM25: would match "sent back" to returns, but needs an embedding model and an index for 77 small documents of exact names.
+  - Adding search's best table when the rules disagree: rejected, it would add traps (`customers` on q16, whose `first_invoice_date` counts cancellations; `order_lines` on q13).
+- **Open, to measure in 2.5:** this decision rests on the Planner catching what the rules miss. A model was never tried on the tricky set, and it would likely do better on most of it (synonyms, data we don't have). So the Planner's tests include the 8 tricky misses; if it gets few of them right, revisit this ADR with those numbers.
+- **Consequences:** no model-driven tool calling in the Retriever. Its known gaps are words the catalog never uses (fixable with keywords, or by the Planner) and questions about data we don't have (the Planner's job). Found while building: plain words in formulas ("2 or more orders") are not tables; `sales_lines.revenue` (a column) is not the net-revenue definition; "refunds" was missing (the plural rule); an MCP tool must raise `ToolError` or its message is hidden from the caller. Two warning signals were tried and dropped as noise: "search disagrees with the rules" (fired on 11 of 26 correct answers) and "word not in the catalog" ("weather" and "total" look the same).
+
 ### Phase 1 data decisions *(Dec 15, 2026)*
 
 | Decision | Choice | Why | Effect on the gold answers |
@@ -474,6 +498,8 @@ Keep adding to this list all project. A rejected idea with its reason is as usef
 | Sending the whole conversation on every Analyst retry | tokens grow with the square of the calls; replaced by the context budget (2.2) |
 | "income" as a demographics keyword | "What was our income?" means revenue and would have been refused; demographics now needs "household income", "income level" (2.3) |
 | Checking analysis code only by its result | a correct-looking top answer can hide a bug: gross − returns left `NaN` for every customer or country without returns (3,453 of 5,875 customers), and the top 10 happened to all have returns. A rule now rejects blank revenue values; the rest is the Reviewer's job (2.6) |
+| A Retriever LLM with a catalog-search tool | ~6,500 tokens a question; rules + BM25 found every needed table for all 26 answerable eval questions with 0 tokens, and a model only when unsure could help at most 4 of 18 tricky phrasings (ADR-11, 2.4) |
+| Adding catalog search's best table whenever it disagrees with the rules | adds traps: the `customers` table on q16, `order_lines` on q13; flagged in the trace instead (2.4) |
 | Strands running the Analyst's tool loop | its loop keeps the history and bypasses our model layer; replaced by our own ~150-line loop (ADR-4, 2.2) |
 | Giving the analysis code `category` text columns | the model's normal pandas (`fillna(0)`, `groupby().sum()`, merges) broke on them; the sandbox's `load_table` returns plain strings (2.2) |
 | An LLM judge for numeric correctness | numbers are checked against gold answers and executed output; the judge is only for writing quality |
