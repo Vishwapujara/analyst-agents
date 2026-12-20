@@ -41,7 +41,12 @@ tables:
         type: int
         nullable: true
         description: "Customer identifier. Missing on ~22% of lines (guest/unregistered purchases)"
-      country: {type: text, description: "Customer's country, e.g. 'United Kingdom', 'EIRE', 'Germany'"}
+      country:
+        type: text
+        description: "Customer's country, e.g. 'United Kingdom', 'EIRE', 'Germany'"
+        # every value in the data (checked by tests/data/test_dictionary.py); the
+        # rule-based planner finds countries in questions with it (2.5)
+        values: [Australia, Austria, Bahrain, Belgium, Bermuda, Brazil, Canada, 'Channel Islands', Cyprus, 'Czech Republic', Denmark, EIRE, 'European Community', Finland, France, Germany, Greece, 'Hong Kong', Iceland, Israel, Italy, Japan, Korea, Lebanon, Lithuania, Malta, Netherlands, Nigeria, Norway, Poland, Portugal, RSA, 'Saudi Arabia', Singapore, Spain, Sweden, Switzerland, Thailand, USA, 'United Arab Emirates', 'United Kingdom', Unspecified, 'West Indies']
       stock_code: {type: text, description: "Product code, e.g. '85123A'"}
       description: {type: text, description: "Product name (the product's standard description)"}
       quantity: {type: int, description: "Units sold on this line (always > 0)"}
@@ -270,3 +275,95 @@ definitions:
     formula: "count(distinct sales_lines.country) excluding 'Unspecified'"
   month:
     formula: "calendar month of invoice_date"
+
+# Metrics (step 2.5): the "semantic layer". For each definition a question can
+# ask for, how to compute it, written ONCE here, so every plan computes it the
+# same way. The rule-based planner (agents/planner) picks a metric by keyword,
+# then fills in the steps:
+#   {where}  " (only rows where ...)": the question's filters, on every table
+#   {per}    " per <group>" when the question groups (by month, per customer)
+#   {y1} {y2} the two years a retention question compares
+# Order matters: the first metric with a matching keyword wins, so specific
+# phrases ("gross sales", "average order value") come before general ones
+# ("sales", "order"). answer = the number the question asks for; shows = the
+# breakdown reported with it.
+metrics:
+  return_rate:
+    keywords: [return rate, rate of returns, returns rate]
+    answer: return_rate_pct
+    shows: [returns_value, gross_sales]
+    steps:
+      - "gross_sales = sum of sales_lines.revenue{where}{per}"
+      - "returns_value = sum of return_lines.returns_value{where}{per} (0 where there are none)"
+      - "return_rate_pct = returns_value / gross_sales * 100"
+  average_order_value:
+    keywords: [average order value, aov, average basket, basket size, average order]
+    answer: average_order_value
+    shows: [gross_sales, order_count]
+    steps:
+      - "gross_sales = sum of sales_lines.revenue{where}{per}"
+      - "order_count = number of distinct sales_lines.invoice{where}{per}"
+      - "average_order_value = gross_sales / order_count (gross: returns are not linked to orders, so they are not subtracted)"
+  retention:
+    keywords: [retention, retain, retained, bought again, buy again, came back, come back, returning customers]
+    answer: retention_pct
+    shows: [customers_first_year, customers_both_years]
+    steps:
+      - "customers_first_year = the set of distinct customer_id values in sales_lines with invoice_date in {y1} (drop missing customer_id)"
+      - "customers_second_year = the same set for invoice_date in {y2}"
+      - "customers_both_years = the customers in BOTH sets: a set intersection, not a union"
+      - "retention_pct = number of customers_both_years / number of customers_first_year * 100"
+  gross_sales:
+    keywords: [gross sales, gross revenue, before returns, gross]
+    answer: gross_sales
+    shows: []
+    steps:
+      - "gross_sales = sum of sales_lines.revenue{where}{per} (gross: do NOT subtract returns)"
+  returns_value:
+    keywords: [value of returns, returns value, value of returned, refunds, refunded]
+    answer: returns_value
+    shows: []
+    steps:
+      - "returns_value = sum of return_lines.returns_value{where}{per}"
+  # returned_units, customer, country_count: recipes added after the first
+  # run over the eval questions (q24, q18, q08 had no recipe); the definitions existed
+  returned_units:
+    keywords: [returned most, units returned, returned units, returned quantity, returned the most]
+    answer: returned_units
+    shows: []
+    steps:
+      - "returned_units = sum of return_lines.returned_quantity{where}{per}"
+  customer:
+    keywords: [how many customers, number of customers, customer count, how many clients, how many buyers]
+    answer: customer_count
+    shows: []
+    steps:
+      - "customer_count = number of distinct non-missing sales_lines.customer_id{where}{per}"
+  country_count:
+    keywords: [how many countries, number of countries, country count]
+    answer: country_count
+    shows: []
+    steps:
+      - "country_count = number of distinct sales_lines.country{where}{per}, not counting 'Unspecified'"
+  units_sold:
+    keywords: [units sold, units, quantity sold]
+    answer: units_sold
+    shows: [gross_units, returned_units]
+    steps:
+      - "gross_units = sum of sales_lines.quantity{where}{per}"
+      - "returned_units = sum of return_lines.returned_quantity{where}{per} (0 where there are none)"
+      - "units_sold = gross_units - returned_units"
+  order_count:
+    keywords: [how many orders, number of orders, order count, orders were placed]
+    answer: order_count
+    shows: []
+    steps:
+      - "order_count = number of distinct sales_lines.invoice{where}{per}"
+  revenue:
+    keywords: [revenue, income, turnover, earned, made, spent, spend, sales]
+    answer: net_revenue
+    shows: [gross_sales, returns_value]
+    steps:
+      - "gross_sales = sum of sales_lines.revenue{where}{per}"
+      - "returns_value = sum of return_lines.returns_value{where}{per} (0 where there are none)"
+      - "net_revenue = gross_sales - returns_value"

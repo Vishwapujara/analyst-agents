@@ -104,7 +104,7 @@ Monthly with tiered testing (~435 eval runs + your questions): **~$1.50**, so $3
 
 | Agent | Normal run | Bad run (3 fixes + 1 send-back) | Worst case allowed by the limits | Why |
 |---|---|---|---|---|
-| Planner | 1 | 1 | 1 | one call returns the plan as JSON |
+| Planner | 1 (**0** when the rules are sure) | 1 | 1 | one call returns the plan as JSON. **Since 2.5 (ADR-12), only when the rule-based planner is unsure: 4 of 26 eval questions** |
 | Retriever | ~~2~~ **0** | ~~2~~ **0** | ~~2~~ **0** | planned: call 1 asks the catalog-search tool, call 2 picks tables. **Measured in 2.4: rules + catalog search find every needed table with no model (design.md ADR-11)** |
 | Analyst | 2 | 8 | 15 | normal: write code → read the result. Bad: 1 + 3 fixes + 1 to finish = 5, then after the send-back 3 more. Worst: (1 + 3 fixes + 1) × 3 attempts |
 | Reviewer | 1 | 2 | 3 | once per Analyst attempt |

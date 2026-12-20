@@ -5,6 +5,8 @@
     uv run python -m evals.analyst_check --profile fast     # another model (config/models.yaml)
     uv run python -m evals.analyst_check --modules classifier   # data rules picked by the rules layer
     RULES=off uv run python -m evals.analyst_check --modules classifier   # no rules layer at all
+    uv run python -m evals.analyst_check --plan none        # no plan: question + Retriever only (2.5)
+    uv run python -m evals.analyst_check --plan rules       # the rule-based planner (2.5)
     uv run python -m evals.analyst_check --only q01 --record tests/fixtures/llm/analyst
                                                             # save the model's replies for replay tests
 
@@ -25,6 +27,8 @@ from pathlib import Path
 import yaml
 
 from agents.analyst import AnalystResult, AnalystTask, run_analyst
+from agents.planner import plan as rules_plan
+from agents.retriever import retrieve
 from agents.model_layer import ModelError, resolve
 from agents.model_layer.replay import recordings
 from rules import prompts, switch
@@ -47,6 +51,43 @@ def load_tasks() -> dict[str, tuple[AnalystTask, dict]]:
                            rules=p.get("rules", []), definitions=p.get("definitions", []))
         tasks[qid] = (task, p["check"])
     return tasks
+
+
+def answer_contract(check: dict) -> str:
+    """Only the name of the answer, nothing about the method: the no-plan
+    test must not leak the plan through the output line (2.5). The plans'
+    own output lines do ("customers_both_years" says: intersect)."""
+    if check["kind"] == "number":
+        return f"a dict with key {check['key']} (plus any other numbers you want to show)"
+    return (f"a DataFrame with a column {check['column']}, best first "
+            f"(plus any other columns you want to show)")
+
+
+def without_plan(task: AnalystTask, check: dict) -> AnalystTask:
+    """What the Analyst gets with no Planner: the question, the Retriever's
+    tables, rules and candidate definitions, and the answer's name."""
+    r = retrieve(task.question)
+    return AnalystTask(question=task.question, steps=[], tables=r.tables,
+                       output=answer_contract(check), rules=r.rules, definitions=r.definitions)
+
+
+def with_rules_plan(task: AnalystTask, check: dict) -> tuple[AnalystTask, dict, str]:
+    """The rule-based plan (2.5). The plan says where its answer is, so the
+    score reads that key or column. An unsure plan is not used: the Analyst
+    gets no plan (what would happen without a model Planner)."""
+    p = rules_plan(task.question)
+    if p.unsure:
+        t = without_plan(task, check)
+        return t, check, f"plan unsure ({', '.join(p.unsure)})"
+    r = retrieve(task.question)
+    t = AnalystTask(question=task.question, steps=p.steps, tables=p.tables or r.tables,
+                    output=p.output, rules=r.rules, definitions=p.definitions)
+    scored = dict(check)
+    if check["kind"] == "number":
+        scored["key"] = p.answer
+    else:
+        scored["column"] = p.group_columns[0] if p.group_columns else check["column"]
+    return t, scored, ""
 
 
 def _column(result: dict, name: str) -> list:
@@ -106,13 +147,22 @@ def main() -> None:
     ap.add_argument("--record", metavar="DIR", help="save the model's replies here for replay tests")
     ap.add_argument("--modules", choices=["plan", "classifier"], default="plan",
                     help="data rules from the hand-written plan, or picked by the classifier (2.3)")
+    ap.add_argument("--plan", choices=["hand", "none", "rules"], default="hand",
+                    help="hand-written plans; none: the Analyst plans itself; rules: the rule-based planner (2.5)")
     args = ap.parse_args()
 
     settings = resolve("analyst", args.profile)
     tasks = load_tasks()
     if args.only:
         tasks = {q: tasks[q] for q in args.only.split(",")}
-    if args.modules == "classifier":
+    notes = {}
+    if args.plan == "none":
+        tasks = {q: (without_plan(t, c), c) for q, (t, c) in tasks.items()}
+    elif args.plan == "rules":
+        planned = {q: with_rules_plan(t, c) for q, (t, c) in tasks.items()}
+        tasks = {q: (t, c) for q, (t, c, _) in planned.items()}
+        notes = {q: n for q, (_, _, n) in planned.items() if n}
+    elif args.modules == "classifier":
         for task, _ in tasks.values():
             task.rules = prompts.modules_for_question(task.question)
     gold = json.loads(GOLD.read_text())
@@ -120,7 +170,7 @@ def main() -> None:
 
     rules = "on" if switch.enabled() else "OFF"
     print(f"Analyst on {settings.provider}/{settings.model}, {len(tasks)} questions, "
-          f"modules from {args.modules}, rules {rules}\n")
+          f"plan {args.plan}, modules from {'retriever' if args.plan == 'none' else args.modules}, rules {rules}\n")
     print(f"{'q':4} {'ok':3} {'fixes':5} {'in tok':>7} {'out tok':>7} {'max in':>7} {'secs':>5}  detail")
     rows, saved = [], []
     for qid, (task, check) in tasks.items():
@@ -133,6 +183,8 @@ def main() -> None:
             continue
         secs = time.monotonic() - started
         ok, detail = score(out.result, check, gold[qid]) if out.status == "ok" else (False, out.reason)
+        if qid in notes:
+            detail = f"[{notes[qid]}] {detail}"
         biggest = max(a.input_tokens for a in out.attempts)
         print(f"{qid:4} {'yes' if ok else 'NO':3} {out.fixes:5} {out.input_tokens:7} "
               f"{out.output_tokens:7} {biggest:7} {secs:5.1f}  {detail}")
@@ -153,7 +205,7 @@ def main() -> None:
         RUNS.mkdir(exist_ok=True)
         path = RUNS / f"{run_id}.json"
         path.write_text(json.dumps({"model": f"{settings.provider}/{settings.model}",
-                                    "modules": args.modules, "rules": rules,
+                                    "modules": args.modules, "plan": args.plan, "rules": rules,
                                     "results": saved}, indent=2, default=str))
         print(f"details: {path.relative_to(ROOT)}")
 

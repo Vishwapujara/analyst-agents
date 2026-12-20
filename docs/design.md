@@ -28,10 +28,13 @@ flowchart TD
     subgraph RET ["Status: finding data (no model, decided in 2.4, ADR-11)"]
         RB("Rules: Retriever = data rules' tables + catalog search (BM25) for definitions") --> RCHK{"After-check: every table, column and definition exists in the dictionary"}
     end
-    RCHK -- "passes, with any unsure flags (e.g. no keyword matched)" --> PB
+    RCHK -- "passes, with any unsure flags (e.g. no keyword matched)" --> RP
 
-    subgraph PLAN ["Status: planning"]
-        PB("Rules: build prompt = base + modules for the tags + the chosen tables") --> PL["Planner LLM"]
+    subgraph PLAN ["Status: planning (ADR-12)"]
+        RP("Rules: rule-based planner = metric recipe + grouping + filters (semantic layer)") --> RPU{"Rules sure?"}
+        RPU -- "yes: 0 model calls" --> PCHK
+        RPU -- "no: no metric, a condition, a relative date..." --> PB
+        PB("Rules: build prompt = base + modules + tables + why the rules were unsure") --> PL["Planner LLM (only for unsure questions)"]
         PL --> PCHK{"After-checks: valid JSON, required fields, approved definitions only, tables exist"}
         PCHK -- "fails, 1 retry left" --> PL
     end
@@ -86,7 +89,7 @@ flowchart TD
 | Cache check (keyed by release version) | code | FR-7: same question → no repeated cost; a new release never serves an old, possibly wrong answer |
 | Question classifier + early exit | rules | FR-4, cost: unanswerable questions cost no model calls |
 | Prompt built from modules | rules | NFR-2: the right data rules for each question; fewer tokens |
-| Planner + plan checks | LLM + rules | FR-6: approved definitions only |
+| Planner + plan checks | rules first, LLM only when unsure (ADR-12) | FR-6: approved definitions only; metric recipes so every plan computes a metric the same way |
 | Retriever + name-existence check | rules (no model, ADR-11) | NFR-4: the Analyst gets the tables it needs; any table or column named later is checked against the dictionary |
 | Analyst + sandbox + fix loop | LLM + code | NFR-1: numbers come from executed code; NFR-11: generated code is isolated |
 | Output sanity checks | rules | NFR-2, NFR-3: catch nonsense before review |
@@ -450,6 +453,28 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
 - **Open, to measure in 2.5:** this decision rests on the Planner catching what the rules miss. A model was never tried on the tricky set, and it would likely do better on most of it (synonyms, data we don't have). So the Planner's tests include the 8 tricky misses; if it gets few of them right, revisit this ADR with those numbers.
 - **Consequences:** no model-driven tool calling in the Retriever. Its known gaps are words the catalog never uses (fixable with keywords, or by the Planner) and questions about data we don't have (the Planner's job). Found while building: plain words in formulas ("2 or more orders") are not tables; `sales_lines.revenue` (a column) is not the net-revenue definition; "refunds" was missing (the plural rule); an MCP tool must raise `ToolError` or its message is hidden from the caller. Two warning signals were tried and dropped as noise: "search disagrees with the rules" (fired on 11 of 26 correct answers) and "word not in the catalog" ("weather" and "total" look the same).
 
+### ADR-12: Plans from rules (a semantic layer); a model Planner only when the rules are unsure *(decided Dec 20, 2026, step 2.5)*
+
+- **Context:** the design had a Planner LLM on every question (~3,500 tokens). Before building it, we asked whether a plan is needed at all, and measured the Analyst (local qwen2.5-coder 7B) on the 10 questions with hand-written plans:
+
+  | Plan | Run 1 | Run 2 | Input tokens (10 questions) |
+  |---|---|---|---|
+  | hand-written | 10/10 (Dec 20; 9–10/10 earlier) | — | 16,392 |
+  | none (question + Retriever only) | 6/10 | 6/10 | ~27,000 |
+  | **rule-based** | **10/10** | **10/10** | 21,013 / 28,758 |
+
+  Without a plan, the Analyst summed **gross** sales for "revenue" (q19 both runs, q03 once) although "revenue means net" was in its prompt, and counted rows instead of customers for retention (q21; the Retriever had not found the `retention` definition). **A rule in the prompt is advice; a step in a plan is followed.** For a fair test, the no-plan run got only the answer's name, not the plans' output lines, which give the method away ("customers_both_years").
+- **Decision:** plans come from rules where they can:
+  - a **semantic layer** in `data/dictionary.yaml` (`metrics`): each approved metric has keywords and a fixed recipe, written once (revenue = gross − returns with the same filters on both; retention = a set intersection). The same idea as dbt's Semantic Layer, Cube or LookML
+  - a **rule-based planner** (`agents/planner/`): question → metric + grouping + top N + filters, then the recipe with the filters filled in. Countries and periods go through the 2.3 adapters (recorded as changes); a partial period becomes an assumption for the report
+  - when the rules are **unsure** (no metric matched; a condition such as "only one order"; a relative date such as "last year"; several periods; a grouped ratio), a **model Planner** writes the plan in the same format, checked the same way (to build next)
+- **Measured coverage:** 26 answerable eval questions: 22 planned, 4 unsure, 0 wrong. 18 tricky phrasings (never seen by the planner): 3 planned correctly, 13 unsure, 1 wrong but sure ("Did rainy weather affect our sales?" → plain revenue). Caveat: only 10 questions were run end to end, and the keywords and recipes were written knowing the eval questions; 3 recipes (`returned_units`, `customer`, `country_count`) were added after the first pass over them.
+- **Alternatives:**
+  - A Planner LLM on every question (the plan): ~3,500 tokens each, and a metric could be computed differently from one run to the next.
+  - No Planner (the Analyst plans itself): 6/10 twice.
+  - Rules only, no model at all: the unsure questions (4/26, 13/18 tricky) would run with no plan, at no-plan quality.
+- **Consequences:** most questions cost no planning tokens, and a metric is always computed by the same recipe. New metrics need a recipe (a test checks every metric is an approved definition with known placeholders). Found while building: countries outside the alias list came out lowercase (`'germany'`); "only one order" would have counted all customers; "last year" would have summed all the data; listing all 43 countries in the dictionary put ~150 extra tokens into every Analyst prompt (long value lists are now left out). A new Analyst check sends back a pandas Series put inside a dict answer (q25). Confident plans for data we don't have ("weather") are left for the Reviewer (2.6).
+
 ### Phase 1 data decisions *(Dec 15, 2026)*
 
 | Decision | Choice | Why | Effect on the gold answers |
@@ -498,6 +523,8 @@ Keep adding to this list all project. A rejected idea with its reason is as usef
 | Sending the whole conversation on every Analyst retry | tokens grow with the square of the calls; replaced by the context budget (2.2) |
 | "income" as a demographics keyword | "What was our income?" means revenue and would have been refused; demographics now needs "household income", "income level" (2.3) |
 | Checking analysis code only by its result | a correct-looking top answer can hide a bug: gross − returns left `NaN` for every customer or country without returns (3,453 of 5,875 customers), and the top 10 happened to all have returns. A rule now rejects blank revenue values; the rest is the Reviewer's job (2.6) |
+| A Planner LLM on every question | ~3,500 tokens each; rule-based plans got 10/10 twice on the questions where hand plans got 9–10/10 (ADR-12, 2.5) |
+| Running the Analyst with no plan | 6/10 twice: it summed gross sales for "revenue" though the rule was in its prompt (ADR-12) |
 | A Retriever LLM with a catalog-search tool | ~6,500 tokens a question; rules + BM25 found every needed table for all 26 answerable eval questions with 0 tokens, and a model only when unsure could help at most 4 of 18 tricky phrasings (ADR-11, 2.4) |
 | Adding catalog search's best table whenever it disagrees with the rules | adds traps: the `customers` table on q16, `order_lines` on q13; flagged in the trace instead (2.4) |
 | Strands running the Analyst's tool loop | its loop keeps the history and bypasses our model layer; replaced by our own ~150-line loop (ADR-4, 2.2) |

@@ -104,3 +104,15 @@ tricky phrasings (`evals/retriever_tricky.yaml`), with the misses explained in A
 GitHub Actions runs `pytest` on every pull request and every push to main
 (`.github/workflows/tests.yml`). Data files are never committed, so tests
 marked `needs_data` (`tests/markers.py`) are skipped there and run locally.
+
+## Planner (Phase 2, step 2.5)
+
+Plans come from rules where they can (design.md ADR-12). `data/dictionary.yaml`
+has a **semantic layer** (`metrics`): each approved metric with keywords and a
+fixed recipe (revenue = gross − returns, same filters on both). The rule-based
+planner (`agents/planner/`) turns a question into metric + grouping + top N +
+filters (through the adapters) and fills in the recipe; when it is unsure, a
+model Planner will write the plan instead (next).
+
+    uv run python -m evals.analyst_check --plan rules   # Analyst with rule-based plans
+    uv run python -m evals.analyst_check --plan none    # Analyst with no plan, for comparison
