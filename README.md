@@ -112,7 +112,9 @@ has a **semantic layer** (`metrics`): each approved metric with keywords and a
 fixed recipe (revenue = gross − returns, same filters on both). The rule-based
 planner (`agents/planner/`) turns a question into metric + grouping + top N +
 filters (through the adapters) and fills in the recipe; when it is unsure, a
-model Planner will write the plan instead (next).
+model Planner (gpt-oss-120b on Groq's free tier: put `GROQ_API_KEY` in `.env`)
+writes the plan in the same format, checked the same way.
 
     uv run python -m evals.analyst_check --plan rules   # Analyst with rule-based plans
     uv run python -m evals.analyst_check --plan none    # Analyst with no plan, for comparison
+    uv run python -m evals.planner_check                # the model Planner on what the rules can't plan

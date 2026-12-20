@@ -26,7 +26,7 @@ def test_a_confident_plan_uses_the_approved_definition(q):
 
 def test_most_eval_questions_get_a_plan():
     unsure = [q["id"] for q in ANSWERABLE if plan(q["question"]).unsure]
-    assert len(unsure) <= 4, unsure   # q11 q15 q20 q22 when written
+    assert len(unsure) <= 3, unsure   # q11 q15 q20 (q22 got a recipe in 2.5)
 
 
 @pytest.mark.parametrize("qid, metric, group, top_n, filters", [
@@ -63,6 +63,23 @@ def test_gross_sales_does_not_subtract_returns():
 def test_retention_is_an_intersection():
     steps = " ".join(plan(QUESTIONS["q21"]["question"]).steps)
     assert "intersection" in steps and "2010" in steps and "2011" in steps
+
+
+def test_new_customers_are_found_over_all_the_data_before_the_period_filter():
+    """q22's trap: filtering to 2011 first makes every 2010 buyer 'new' (739 vs 72)."""
+    p = plan(QUESTIONS["q22"]["question"])
+    assert (p.metric, p.group, p.unsure) == ("new_customer", "month", [])
+    assert "over ALL the data" in p.steps[0] and "2011-01-01" not in p.steps[0]
+    assert p.steps[1] == "keep only the customers (only rows where first_purchase is from 2011-01-01 to 2011-12-09)"
+    # grouped by the month of first_purchase, never invoice_date: a plan that said
+    # both made the Analyst group the wrong date (2.5)
+    assert "per calendar month of first_purchase" in p.steps[2] and "invoice_date" not in " ".join(p.steps[1:])
+
+
+def test_a_monthly_table_is_in_time_order_not_ranked():
+    p = plan("Show monthly revenue for 2011.")
+    assert p.steps[-1] == "sort by month" and "sorted by month" in p.output
+    assert plan(QUESTIONS["q04"]["question"]).steps[-1] == "sort by net_revenue, highest first, keep the top 1"
 
 
 def test_share_computes_the_metric_twice_then_a_percentage():

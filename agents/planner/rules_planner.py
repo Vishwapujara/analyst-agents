@@ -99,7 +99,15 @@ class Plan:
     output: str = ""                                          # the result contract for the Analyst
     assumptions: list[str] = field(default_factory=list)
     changes: list[adapters.Change] = field(default_factory=list)   # adapters' edits, recorded
-    unsure: list[str] = field(default_factory=list)
+    unsure: list[str] = field(default_factory=list)               # why the RULES could not plan it
+    # set when the model Planner was used (agents/planner/model_planner.py)
+    source: str = "rules"                                         # rules | model
+    refusal: str | None = None        # the data the question needs that we don't have
+    failed: str | None = None         # no valid plan after the retry
+    problems: list[str] = field(default_factory=list)             # what the checks sent back
+    calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 def _has(words: list[str], text: str) -> list[str]:
@@ -204,6 +212,7 @@ def plan(question: str) -> Plan:
         conditions.append(f"country is {'not ' if excluded else ''}'{value}'")
         p.filters["country"] = ("not " if excluded else "") + value
 
+    date = m.get("date", "invoice_date")   # what {where} and {per} are about
     periods = find_periods(question)
     y1 = y2 = ""
     if p.metric == "retention":
@@ -220,7 +229,7 @@ def plan(question: str) -> Plan:
         if period is None:
             p.unsure.append("period_outside_data")
         else:
-            conditions.append(f"invoice_date is from {period.start} to {period.end}")
+            conditions.append(f"{date} is from {period.start} to {period.end}")
             p.filters["period"] = f"{period.start} to {period.end}"
             if change:
                 p.changes.append(change)
@@ -231,6 +240,7 @@ def plan(question: str) -> Plan:
     per = ""
     if p.group:
         _, said, cols = GROUPS[p.group]
+        said = said.replace("invoice_date", date)
         p.group_columns = cols
         per = f" per {said}"
         if p.metric in ("retention", "return_rate", "average_order_value") and p.group != "month":
@@ -261,13 +271,19 @@ def plan(question: str) -> Plan:
         p.steps.insert(0, "drop rows with a missing customer_id from every table, and report "
                           "how many sales lines and how much gross sales were dropped")
     if p.group:
-        if len(m["steps"]) > 1:
-            p.steps.append(f"combine the parts into one table per {GROUPS[p.group][1].split(' (')[0]}, "
+        if len(p.tables) > 1:   # parts from several tables (was: several steps; 2.5, new_customer)
+            p.steps.append(f"combine the parts into one table per {said.split(' (')[0]}, "
                            f"filling missing values with 0")
-        top = f", keep the top {p.top_n}" if p.top_n else ""
-        p.steps.append(f"sort by {p.answer}, highest first{top}")
-        p.output = (f"a DataFrame with columns {', '.join(p.group_columns + shown + [p.answer])}, "
-                    f"sorted by {p.answer} highest first" + (f", only the top {p.top_n}" if p.top_n else ""))
+        cols = ", ".join(p.group_columns + shown + [p.answer])
+        if p.top_n is None and p.group in ("month", "day_of_week"):
+            # "each month", "monthly": a time series, in time order (not a ranking)
+            p.steps.append(f"sort by {p.group_columns[0]}")
+            p.output = f"a DataFrame with columns {cols}, one row per {p.group}, sorted by {p.group_columns[0]}"
+        else:
+            top = f", keep the top {p.top_n}" if p.top_n else ""
+            p.steps.append(f"sort by {p.answer}, highest first{top}")
+            p.output = (f"a DataFrame with columns {cols}, sorted by {p.answer} highest first"
+                        + (f", only the top {p.top_n}" if p.top_n else ""))
     else:
         p.output = f"a dict with keys {', '.join([p.answer] + shown)}"
     return p
