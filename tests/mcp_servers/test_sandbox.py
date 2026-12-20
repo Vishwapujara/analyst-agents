@@ -12,9 +12,7 @@ import pytest
 from data.paths import TABLES, table_path
 from mcp_servers.sandbox import runner
 from mcp_servers.sandbox.runner import ROOT, run
-
-needs_data = pytest.mark.skipif(not all(table_path(t).exists() for t in TABLES),
-                                reason="data not built: run `uv run python -m data.build`")
+from tests.markers import needs_data
 macos_sandbox = pytest.mark.skipif(not (sys.platform == "darwin" and shutil.which("sandbox-exec")),
                                    reason="file and network isolation uses macOS sandbox-exec")
 GOLD = json.loads((ROOT / "evals" / "gold_answers.json").read_text())
@@ -60,6 +58,7 @@ def test_text_columns_are_plain_strings_not_categories():
     assert r.result["value"] == []
 
 
+@needs_data
 def test_tables_listed_without_the_raw_file():
     r = run("result = TABLES")
     assert r.result["value"] == sorted(TABLES)

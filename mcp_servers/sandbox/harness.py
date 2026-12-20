@@ -60,12 +60,16 @@ def main() -> None:
         import numpy as np
         import pandas as pd
 
-        tables = sorted(f[:-8] for f in os.listdir(data_dir)
+        # No data folder (e.g. CI, where data is never committed): the sandbox
+        # still runs code; load_table says no tables exist (found in 2.4)
+        files = os.listdir(data_dir) if os.path.isdir(data_dir) else []
+        tables = sorted(f[:-8] for f in files
                         if f.endswith(".parquet") and not f.startswith("online_retail_raw"))
 
         def load_table(name: str):
             if name not in tables:
-                raise ValueError(f"unknown table {name!r}; available tables: {tables}")
+                hint = "" if tables else " (no data built: run `uv run python -m data.build`)"
+                raise ValueError(f"unknown table {name!r}; available tables: {tables}{hint}")
             df = pd.read_parquet(os.path.join(data_dir, f"{name}.parquet"))
             # The files store text as 'category' to save space. Analysis code
             # expects plain text (fillna, merge, groupby behave as usual), so
