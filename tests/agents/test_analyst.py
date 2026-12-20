@@ -17,6 +17,7 @@ from agents.analyst.prompt import (estimate_tokens, first_messages, summarize_re
 from agents.model_layer import ModelResponse
 from evals import analyst_check
 from mcp_servers.sandbox.runner import SandboxResult
+from tests.markers import needs_data
 
 ROOT = Path(__file__).resolve().parents[2]
 GOLD = json.loads((ROOT / "evals" / "gold_answers.json").read_text())
@@ -99,6 +100,7 @@ def test_extract_code(text, expected):
 
 # --- the loop -----------------------------------------------------------------
 
+@needs_data   # runs the real sandbox on the real tables
 def test_good_code_first_time_matches_gold_answer():
     model = ScriptedModel(GOOD_Q01)
     out = run_analyst(Q01, model=model)
@@ -109,6 +111,7 @@ def test_good_code_first_time_matches_gold_answer():
     assert model.calls[0]["step"] == "analyst.write"
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_a_bug_is_fixed_with_the_error_shown():
     model = ScriptedModel(LOST_COLUMN, GOOD_Q01)
     out = run_analyst(Q01, model=model)
@@ -122,6 +125,7 @@ def test_a_bug_is_fixed_with_the_error_shown():
     assert out.attempts[0].run.error_type == "KeyError"   # full output kept
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_an_invented_column_is_caught_before_running():
     model = ScriptedModel(WRONG_COLUMN, GOOD_Q01)
     out = run_analyst(Q01, model=model)
@@ -134,6 +138,7 @@ def test_an_invented_column_is_caught_before_running():
     assert [c.name for c in out.attempts[1].checks][:2] == ["columns_exist", "result_is_set"]
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_a_filter_that_matches_nothing_is_sent_back():
     model = ScriptedModel(UK_FILTER, GOOD_Q01)
     out = run_analyst(Q01, model=model)
@@ -151,6 +156,7 @@ def test_too_heavy_asks_for_a_lighter_approach():
     assert "Fix the code" not in fix
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_repeated_code_is_not_run_again_and_the_model_is_told():
     model = ScriptedModel(LOST_COLUMN, LOST_COLUMN, GOOD_Q01)
     out = run_analyst(Q01, model=model)
@@ -161,6 +167,7 @@ def test_repeated_code_is_not_run_again_and_the_model_is_told():
     assert "do not send it again" in model.prompt(2)
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_retry_limit_then_a_clear_failure():
     model = ScriptedModel(*[LOST_COLUMN] * (MAX_FIXES + 1))
     out = run_analyst(Q01, model=model)
@@ -169,6 +176,7 @@ def test_retry_limit_then_a_clear_failure():
     assert f"after {MAX_FIXES} fixes" in out.reason and "KeyError" in out.reason
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_reply_without_code_block():
     model = ScriptedModel("The answer is about 19 million.", GOOD_Q01)
     out = run_analyst(Q01, model=model)
@@ -178,6 +186,7 @@ def test_reply_without_code_block():
     assert "about 19 million" in fix and "exactly one ```python code block" in fix
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_cut_off_reply_asks_for_shorter_code():
     model = ScriptedModel(reply("```python\nx = 1\n# and so on", finish="length"), GOOD_Q01)
     out = run_analyst(Q01, model=model)
@@ -192,6 +201,7 @@ def test_sandbox_failure_stops_without_burning_tokens():
     assert out.reason.startswith("sandbox failure")
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_tokens_are_added_up():
     model = ScriptedModel(reply(WRONG_COLUMN, tokens=(900, 60)), reply(GOOD_Q01, tokens=(1100, 80)))
     out = run_analyst(Q01, model=model)
@@ -206,6 +216,7 @@ def errors(n: int) -> list[str]:
             for i in range(n)]
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_fix_prompts_do_not_grow_with_attempts():
     model = ScriptedModel(*errors(MAX_FIXES + 1))
     run_analyst(Q01, model=model)
@@ -221,6 +232,7 @@ def test_fix_prompts_do_not_grow_with_attempts():
     assert "attempt 1: NameError" in last and "attempt 2: NameError" in last
 
 
+@needs_data   # runs the real sandbox on the real tables
 def test_system_prompt_is_the_same_on_every_call():
     model = ScriptedModel(WRONG_COLUMN, GOOD_Q01)
     run_analyst(Q01, model=model)
@@ -362,6 +374,7 @@ def test_scoring():
 
 # --- a real recorded run, replayed -------------------------------------------
 
+@needs_data   # runs the real sandbox on the real tables
 def test_replay_of_a_real_analyst_run_on_q01(monkeypatch):
     """qwen2.5-coder:7b's real reply for the q01 plan, run in the real sandbox.
 

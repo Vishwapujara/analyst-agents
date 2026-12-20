@@ -98,3 +98,9 @@ returns exists in the dictionary. The catalog is also an MCP server
 
 Measured: every needed table on all 26 answerable eval questions; 10 of 18
 tricky phrasings (`evals/retriever_tricky.yaml`), with the misses explained in ADR-11.
+
+## CI
+
+GitHub Actions runs `pytest` on every pull request and every push to main
+(`.github/workflows/tests.yml`). Data files are never committed, so tests
+marked `needs_data` (`tests/markers.py`) are skipped there and run locally.

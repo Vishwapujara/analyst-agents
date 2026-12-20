@@ -1,0 +1,36 @@
+# Run the tests on every pull request and every push to main (moved forward
+# from Phase 7 step 7.1 to Phase 2, Dec 19, 2026: until then, tests ran only on
+# a laptop before each merge).
+#
+# What runs here: everything that needs no data, no model and no macOS:
+# rules, Retriever, catalog search, model layer (scripted and recorded replies),
+# the Analyst's loop with a fake sandbox, the sandbox's limits. Skipped here and
+# run locally: tests marked needs_data (data files are never committed, see
+# tests/markers.py) and the macOS sandbox-exec isolation tests.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read          # the workflow can read the code, nothing else
+
+concurrency:              # a new push cancels the older run of the same branch
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Python and the locked dependencies
+        run: uv sync --locked
+      - name: Run the tests
+        run: uv run pytest -q -rs   # -rs lists every skipped test and why

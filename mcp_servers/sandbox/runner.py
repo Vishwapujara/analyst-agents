@@ -180,8 +180,15 @@ def run(code: str, timeout_s: float = TIMEOUT_S, memory_mb: int = MEMORY_MB) -> 
         info = json.loads(result_path.read_text())
         if info["status"] == "ok":
             return SandboxResult("ok", None, result=info.get("result"), **common)
-        kind = "too_heavy" if info.get("error_type") == "MemoryError" else "bug"
-        return SandboxResult("error", kind, error_type=info.get("error_type"),
+        if info.get("error_type") == "MemoryError":
+            # Same answer on every OS: Linux enforces the memory limit itself, so
+            # Python raises MemoryError; macOS ignores it and the watchdog stops
+            # the process. Both are "memory_limit" (found by the first CI run, 2.4b)
+            return SandboxResult("memory_limit", "too_heavy", error_type="MemoryError",
+                                 message=f"used more than {memory_mb} MB of memory",
+                                 line=info.get("line"), source_line=info.get("source_line"),
+                                 **common)
+        return SandboxResult("error", "bug", error_type=info.get("error_type"),
                              message=info.get("message"), line=info.get("line"),
                              source_line=info.get("source_line"),
                              traceback=info.get("traceback"), **common)

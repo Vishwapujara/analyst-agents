@@ -13,6 +13,7 @@ from rules import adapters, prompts, switch
 from rules.checks import Check, first_failure, run_checks
 from rules.classifier import classify, keyword_pattern
 from rules.columns import unknown_columns
+from tests.markers import needs_data
 
 QUESTIONS = load_questions()
 
@@ -219,6 +220,7 @@ def test_unsure_cases_say_nothing(code):
 
 # --- adapters ---------------------------------------------------------------------
 
+@needs_data
 def test_every_country_target_exists_in_the_data():
     countries = set(pd.read_parquet(table_path("sales_lines"), columns=["country"]).country.astype(str))
     assert set(adapters.COUNTRY_NAMES.values()) <= countries
