@@ -283,6 +283,7 @@ definitions:
 #   {where}  " (only rows where ...)": the question's filters, on every table
 #   {per}    " per <group>" when the question groups (by month, per customer)
 #   {y1} {y2} the two years a retention question compares
+#   date      (optional) the date column that {where} and {per} use, if not invoice_date
 # Order matters: the first metric with a matching keyword wins, so specific
 # phrases ("gross sales", "average order value") come before general ones
 # ("sales", "order"). answer = the number the question asks for; shows = the
@@ -333,6 +334,20 @@ metrics:
     shows: []
     steps:
       - "returned_units = sum of return_lines.returned_quantity{where}{per}"
+  # new_customer: added in 2.5 after gpt-oss-120b planned q22 wrong twice
+  # (filtered to 2011 BEFORE finding each first purchase, so 2010 buyers came out
+  # as "new": 739 vs 72 in January). The trap is written into the recipe once.
+  new_customer:
+    keywords: [new customers, new customer, first-time customers, first time customers, new buyers, new clients]
+    answer: new_customers
+    shows: []
+    # the date that groups and filters this metric (default invoice_date): a run
+    # where the plan said "per month of invoice_date" grouped the wrong date (2.5)
+    date: first_purchase
+    steps:
+      - "first_purchase = per customer_id, the earliest invoice_date in sales_lines over ALL the data (drop missing customer_id). Do NOT filter by period before this step: a customer who bought earlier is not new"
+      - "keep only the customers{where}"
+      - "new_customers = number of those customers{per}"
   customer:
     keywords: [how many customers, number of customers, customer count, how many clients, how many buyers]
     answer: customer_count

@@ -125,6 +125,17 @@ def score(result: dict | None, check: dict, gold: dict) -> tuple[bool, str]:
             got, want = float(answer_value(result, check["key"])), float(gold["value"])
             err = abs(got - want) / abs(want)
             return err <= TOLERANCE, f"{got:,.2f} vs {want:,.2f} ({err:.2%} off)"
+        if check["kind"] == "table":   # every gold row: same key, value within tolerance (2.5)
+            keys, values = _column(result, check["key"]), _column(result, check["column"])
+            got = {str(k): v for k, v in zip(keys, values)}
+            misses = []
+            for row in gold["rows"]:
+                key = next((k for k in got if _same_key(k, str(row[0]))), None)
+                want = float(row[-1])
+                if key is None or got[key] is None or abs(float(got[key]) - want) > TOLERANCE * abs(want):
+                    misses.append(f"{row[0]}: {got.get(key) if key else 'missing'} vs {want:g}")
+            return not misses, (f"{len(gold['rows'])} rows match" if not misses
+                                else f"{len(misses)} of {len(gold['rows'])} rows off: {misses[:3]}")
         top = check.get("top", 1)
         got = _column(result, check["column"])[:top]
         want = [item["key"] for item in gold["items"][:top]]

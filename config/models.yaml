@@ -54,7 +54,12 @@ profiles:
 # also override provider/model per profile, e.g.
 #   analyst: {profiles: {local: {model: "a-bigger-model"}}}
 agents:
-  planner:   {reasoning_effort: medium, max_tokens: 2000}
+  # The Planner runs only when the rule-based planner is unsure (ADR-12), and
+  # needs a stronger model than the Analyst: with qwen 7B it refused answerable
+  # questions and wrote vague steps (tricky phrasings 8/14); gpt-oss-120b got
+  # 13/14 (step 2.5). Groq's free tier: ~2,100 tokens a call, 200K tokens a day.
+  planner:   {reasoning_effort: medium, max_tokens: 2000,
+              profiles: {local: {provider: groq, model: openai/gpt-oss-120b}}}
   retriever: {reasoning_effort: low,    max_tokens: 1000}
   analyst:   {reasoning_effort: medium, max_tokens: 4000}
   reviewer:  {reasoning_effort: medium, max_tokens: 2000}
