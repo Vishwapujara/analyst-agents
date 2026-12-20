@@ -6,6 +6,8 @@ Before running the code:
 After running it (code that ran can still be obviously wrong):
   result_is_set         essential: the code set `result`
   result_type           essential: a number, a dict of named numbers, or a DataFrame
+  values_are_plain      a dict value that is a pandas Series/DataFrame turned into
+                        text (2.5, from q25 without a plan)
   not_empty             0 rows, None, NaN, all values missing
   not_all_zero          the sum of nothing is 0: a filter that matched no rows
                         (country == 'UK') shows up as 0, not as "empty"
@@ -91,6 +93,19 @@ def result_is_set(result: dict | None) -> str | None:
 def result_type(result: dict | None) -> str | None:
     if result is not None and result.get("type") not in ("scalar", "json", "dataframe"):
         return "`result` must be a number, a dict of named numbers, or a DataFrame"
+    return None
+
+
+def values_are_plain(result: dict | None) -> str | None:
+    """A pandas Series or DataFrame put inside a dict reaches us as its printed
+    text ("0    3.64\ndtype: float64"): the code meant a number (2.5, from q25)."""
+    if result is None or result.get("type") != "json" or not isinstance(result["value"], dict):
+        return None
+    bad = [k for k, v in result["value"].items()
+           if isinstance(v, str) and ("\n" in v or "dtype:" in v)]
+    if bad:
+        return (f"the value of {bad[0]!r} is a pandas Series or DataFrame, not a number: "
+                f"take the single value with .item() or float(), e.g. float(s.iloc[0])")
     return None
 
 
@@ -200,6 +215,7 @@ BEFORE_RUN = [Check("columns_exist", columns_exist)]
 AFTER_RUN = [
     Check("result_is_set", result_is_set, essential=True),
     Check("result_type", result_type, essential=True),
+    Check("values_are_plain", values_are_plain),
     Check("not_empty", not_empty),
     Check("not_all_zero", not_all_zero),
     Check("money_not_missing", money_not_missing),

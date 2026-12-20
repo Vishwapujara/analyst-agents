@@ -292,6 +292,8 @@ def df(columns, rows):
     # a total copied onto every month (2.3, q04 with rules off)
     (df(["month", "net_revenue"], [["2009-12", 19643861.637], ["2011-01", 19643861.637],
                                    ["2010-01", 19643861.637]]), "same net_revenue"),
+    # a pandas Series put in a dict arrives as its printed text (2.5, q25 without a plan)
+    ({"type": "json", "value": {"return_rate_pct": "0    3.647259\ndtype: float64"}}, "not a number"),
 ])
 def test_after_checks_catch_impossible_results(result, problem):
     assert problem in check_result(result)
@@ -306,6 +308,7 @@ def test_after_checks_catch_impossible_results(result, problem):
        [[1, 9.0, 0.0], [2, 8.0, 0.0], [3, 7.0, 0.0]]),
     {"type": "json", "value": {"net_revenue": 18927399.07, "gross_sales": 19643861.64}},
     {"type": "json", "value": {"return_rate_pct": 3.65, "returns_value": 716462.57}},
+    {"type": "json", "value": {"net_revenue": 5.0, "top_country": "EIRE"}},   # a text value is fine
     # one product returned more than sold within the data is possible
     df(["stock_code", "net_revenue"], [["a", -10.0], ["b", 300.0]]),
     df(["month", "net_revenue", "customer_id"], [["2011-01", 5.0, None], ["2011-02", 7.0, 12]]),

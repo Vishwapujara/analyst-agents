@@ -29,6 +29,7 @@ TRACEBACK_LINES = 10   # last ~10 lines of a traceback are where the cause is
 RESULT_ROWS = 20       # shape + first 20 rows of a DataFrame result
 STDOUT_CHARS = 1500
 REPLY_CHARS = 1500
+MAX_VALUES_SHOWN = 12   # a column's allowed values go in the prompt only if this few
 
 
 @dataclass
@@ -64,7 +65,10 @@ INSTRUCTIONS = {
 
 def _column_line(name: str, col: dict) -> str:
     extra = ", may be missing" if col.get("nullable") else ""
-    values = f" Values: {col['values']}." if col.get("values") else ""
+    # short lists only (invoice_type, product_type): the 43 countries would add
+    # ~150 tokens to every call, and the planner already spells countries (2.5)
+    shown = col.get("values") and len(col["values"]) <= MAX_VALUES_SHOWN
+    values = f" Values: {col['values']}." if shown else ""
     return f"  - {name} ({col['type']}{extra}): {col['description']}{values}"
 
 
@@ -102,8 +106,9 @@ def system_prompt(task: AnalystTask) -> str:
 
 
 def task_text(task: AnalystTask) -> str:
-    lines = [f"Question: {task.question}", "", "Plan:"]
-    lines += [f"{i}. {s}" for i, s in enumerate(task.steps, 1)]
+    lines = [f"Question: {task.question}"]
+    if task.steps:   # no steps = the Analyst plans itself (the no-plan test, 2.5)
+        lines += ["", "Plan:"] + [f"{i}. {s}" for i, s in enumerate(task.steps, 1)]
     if task.output:
         lines += ["", f"Set `result` to: {task.output}"]
     if task.feedback:
