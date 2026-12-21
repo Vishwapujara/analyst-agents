@@ -32,6 +32,7 @@ def test_most_eval_questions_get_a_plan():
 @pytest.mark.parametrize("qid, metric, group, top_n, filters", [
     ("q01", "revenue", None, None, {}),
     ("q03", "revenue", None, None, {"country": "United Kingdom", "period": "2011-01-01 to 2011-12-09"}),
+    ("q18", "customer", None, None, {"period": "2011-01-01 to 2011-12-09"}),   # "from us" is not the USA
     ("q04", "revenue", "month", 1, {}),
     ("q07", "revenue", "country", 1, {"country": "not United Kingdom"}),
     ("q09", "revenue", "product", 5, {}),
@@ -51,7 +52,7 @@ def test_plan_parts(qid, metric, group, top_n, filters):
 
 def test_revenue_steps_subtract_returns_with_the_same_filters():
     steps = plan(QUESTIONS["q03"]["question"]).steps
-    where = "(only rows where country is 'United Kingdom' and invoice_date is from 2011-01-01 to 2011-12-09)"
+    where = "(only rows where country is 'United Kingdom' and invoice_date >= '2011-01-01' and invoice_date < '2011-12-10')"
     assert where in steps[0] and where in steps[1] and steps[2] == "net_revenue = gross_sales - returns_value"
 
 
@@ -70,7 +71,7 @@ def test_new_customers_are_found_over_all_the_data_before_the_period_filter():
     p = plan(QUESTIONS["q22"]["question"])
     assert (p.metric, p.group, p.unsure) == ("new_customer", "month", [])
     assert "over ALL the data" in p.steps[0] and "2011-01-01" not in p.steps[0]
-    assert p.steps[1] == "keep only the customers (only rows where first_purchase is from 2011-01-01 to 2011-12-09)"
+    assert p.steps[1] == "keep only the customers (only rows where first_purchase >= '2011-01-01' and first_purchase < '2011-12-10')"
     # grouped by the month of first_purchase, never invoice_date: a plan that said
     # both made the Analyst group the wrong date (2.5)
     assert "per calendar month of first_purchase" in p.steps[2] and "invoice_date" not in " ".join(p.steps[1:])
@@ -139,9 +140,18 @@ def test_find_top_n(question, group, n):
     ("Revenue from Ireland", ("Ireland", "EIRE", False)),
     ("Sales in Germany excluding returns", ("Germany", "Germany", False)),
     ("Total revenue", None),
+    ("How many customers bought from us in 2011?", None),            # q18: not the USA
+    ("Revenue from the US", ("US", "USA", False)),
+    ("What did UK customers spend?", ("UK", "United Kingdom", False)),
 ])
 def test_find_country(question, found):
     assert find_country(question) == found
+
+
+def test_date_ranges_are_half_open_so_the_last_day_is_whole():
+    """'<= 2011-12-09' is midnight: the rest of 9 Dec was lost (q11, q22 in the first e2e run)."""
+    steps = " ".join(plan("What was total revenue in December 2011?").steps)
+    assert "invoice_date < '2011-12-10'" in steps and "<= " not in steps
 
 
 def test_find_periods():

@@ -29,9 +29,13 @@ def describe(value) -> dict:
     if isinstance(value, pd.DataFrame):
         shown = value.head(MAX_RESULT_ROWS).reset_index()
         split = json.loads(shown.to_json(orient="split", date_format="iso", default_handler=str))
+        # to_json writes inf as null, so a division by zero would look like a blank
+        # cell: say so explicitly (2.5)
+        numbers = value.select_dtypes("number").to_numpy(dtype=float)
         return {"type": "dataframe", "shape": list(value.shape),
                 "columns": [str(c) for c in split["columns"]], "rows": split["data"],
-                "truncated": len(value) > MAX_RESULT_ROWS}
+                "truncated": len(value) > MAX_RESULT_ROWS,
+                "infinite": bool(numbers.size and np.isinf(numbers).any())}
     if isinstance(value, np.generic):
         value = value.item()
     if isinstance(value, (int, float, str, bool)) or value is None:

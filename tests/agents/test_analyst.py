@@ -294,6 +294,9 @@ def df(columns, rows):
                                    ["2010-01", 19643861.637]]), "same net_revenue"),
     # a pandas Series put in a dict arrives as its printed text (2.5, q25 without a plan)
     ({"type": "json", "value": {"return_rate_pct": "0    3.647259\ndtype: float64"}}, "not a number"),
+    # a division by zero (2.5, q12 end to end: average order value = inf)
+    ({"type": "json", "value": {"average_order_value": float("inf"), "order_count": 3.0}}, "division by zero"),
+    (df(["month", "net_revenue"], [["2011-01", 5.0], ["2011-02", float("-inf")]]), "division by zero"),
 ])
 def test_after_checks_catch_impossible_results(result, problem):
     assert problem in check_result(result)

@@ -37,6 +37,7 @@ UNSURE (the plan is not trusted; a fallback must handle it):
 
 import re
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from agents.retriever import definition_parts, definition_tables
 from data import dictionary
@@ -155,11 +156,19 @@ def _country_names() -> dict[str, str]:
     return names
 
 
+def _country_pattern(written: str) -> re.Pattern:
+    """Short codes (US, UK, UAE, RSA) only in capitals: "bought from us" is not
+    the USA (2.5: q18 counted only American customers, 4 instead of 4,214)."""
+    if len(written.replace(".", "")) <= 3:
+        return re.compile(rf"(?<![\w-]){re.escape(written.upper())}(?![\w-])")
+    return keyword_pattern(written)
+
+
 def find_country(question: str) -> tuple[str, str, bool] | None:
     """(as written, value in the data, excluded?) for the first country mentioned."""
     names = _country_names()
     for written in sorted(names, key=len, reverse=True):   # "united kingdom" before "uk"
-        m = keyword_pattern(written).search(question)
+        m = _country_pattern(written).search(question)
         if m:
             value = names[written]   # the data's spelling ('germany' -> 'Germany', found by a test)
             before = question[:m.start()]
@@ -229,7 +238,11 @@ def plan(question: str) -> Plan:
         if period is None:
             p.unsure.append("period_outside_data")
         else:
-            conditions.append(f"{date} is from {period.start} to {period.end}")
+            # half-open: >= start and < the day AFTER the end. invoice_date has times,
+            # so "<= 2011-12-09" means midnight and drops the rest of 9 Dec (2.5:
+            # q11 lost 1 product, q22 lost 1 new customer)
+            after = period.end + timedelta(days=1)
+            conditions.append(f"{date} >= '{period.start}' and {date} < '{after}'")
             p.filters["period"] = f"{period.start} to {period.end}"
             if change:
                 p.changes.append(change)
