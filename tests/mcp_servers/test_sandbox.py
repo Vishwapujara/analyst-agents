@@ -97,6 +97,13 @@ def test_hard_exit_is_a_crash():
     assert "exit code 3" in r.message
 
 
+def test_inf_in_a_dataframe_is_reported_not_turned_into_a_blank():
+    """pandas' to_json writes inf as null; the check must still see the division by zero (2.5)."""
+    r = run("result = pd.DataFrame({'m': ['a', 'b'], 'v': [1.0, float('inf')]})")
+    assert r.result["infinite"] is True and r.result["rows"][1][2] is None
+    assert run("result = pd.DataFrame({'v': [1.0, 2.0]})").result["infinite"] is False
+
+
 # --- too heavy -> kind "too_heavy" ------------------------------------------------------
 
 def test_infinite_loop_is_stopped_by_the_time_limit():

@@ -30,7 +30,7 @@ from agents.analyst import AnalystTask, run_analyst
 from agents.model_layer import ModelError, resolve
 from agents.planner import Plan, make_plan, plan
 from agents.retriever import retrieve
-from evals.analyst_check import GOLD, RUNS, ROOT, score
+from evals.analyst_check import GOLD, RUNS, ROOT, TOLERANCE, score
 from evals.gold import load_questions
 from evals.retriever_check import TRICKY
 
@@ -39,7 +39,7 @@ def check_for(p: Plan, q: dict) -> dict:
     """How to score a plan's result: the plan says where its answer is."""
     first = p.group_columns[0] if p.group_columns else None
     if q["kind"] == "number":
-        return {"kind": "number", "key": p.answer}
+        return {"kind": "number", "key": p.answer, "tolerance": q.get("tolerance", TOLERANCE)}
     if q["kind"] == "ranking":
         return {"kind": "ranking", "column": first, "top": q.get("top_n", 1)}
     return {"kind": "table", "key": first, "column": p.answer}

@@ -118,3 +118,15 @@ writes the plan in the same format, checked the same way.
     uv run python -m evals.analyst_check --plan rules   # Analyst with rule-based plans
     uv run python -m evals.analyst_check --plan none    # Analyst with no plan, for comparison
     uv run python -m evals.planner_check                # the model Planner on what the rules can't plan
+
+## End to end (Phase 2, step 2.5)
+
+`agents/pipeline.py` has `answer(question)`: classify → retrieve → plan → Analyst
+→ sandbox, ending as done, can't answer, or failed, with a trace of every stage.
+The first end-to-end eval scores all 30 questions against the gold answers:
+
+    uv run python -m evals.e2e_check          # needs Ollama, and GROQ_API_KEY for the Planner
+
+First result: 27/30 (all 4 refusals right, no answerable question refused). The
+misses were the 7B Analyst's code with a correct plan; the Reviewer (2.6) is next.
+

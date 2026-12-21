@@ -124,7 +124,10 @@ def score(result: dict | None, check: dict, gold: dict) -> tuple[bool, str]:
         if check["kind"] == "number":
             got, want = float(answer_value(result, check["key"])), float(gold["value"])
             err = abs(got - want) / abs(want)
-            return err <= TOLERANCE, f"{got:,.2f} vs {want:,.2f} ({err:.2%} off)"
+            # a question's own tolerance wins: counts are exact (tolerance: 0). Until
+            # 2.5 every number got 0.5%, so 3,814 products passed for 3,815
+            tolerance = check.get("tolerance", TOLERANCE)
+            return err <= tolerance, f"{got:,.2f} vs {want:,.2f} ({err:.2%} off)"
         if check["kind"] == "table":   # every gold row: same key, value within tolerance (2.5)
             keys, values = _column(result, check["key"]), _column(result, check["column"])
             got = {str(k): v for k, v in zip(keys, values)}

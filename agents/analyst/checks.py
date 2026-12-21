@@ -8,6 +8,7 @@ After running it (code that ran can still be obviously wrong):
   result_type           essential: a number, a dict of named numbers, or a DataFrame
   values_are_plain      a dict value that is a pandas Series/DataFrame turned into
                         text (2.5, from q25 without a plan)
+  values_are_finite     inf anywhere: a division by zero (2.5, q12 end to end)
   not_empty             0 rows, None, NaN, all values missing
   not_all_zero          the sum of nothing is 0: a filter that matched no rows
                         (country == 'UK') shows up as 0, not as "empty"
@@ -106,6 +107,23 @@ def values_are_plain(result: dict | None) -> str | None:
     if bad:
         return (f"the value of {bad[0]!r} is a pandas Series or DataFrame, not a number: "
                 f"take the single value with .item() or float(), e.g. float(s.iloc[0])")
+    return None
+
+
+def values_are_finite(result: dict | None) -> str | None:
+    """inf is never an answer: it means a division by zero (2.5, q12 returned an
+    average order value of inf). JSON turns it into Infinity, which arrives as
+    float('inf'). In a DataFrame pandas writes inf as null, so the sandbox
+    sets "infinite": true instead."""
+    if result is None:
+        return None
+    kind = result.get("type")
+    values = ([result["value"]] if kind == "scalar" else
+              list(result["value"].values()) if kind == "json" and isinstance(result["value"], dict) else
+              [v for row in result["rows"] for v in row] if kind == "dataframe" else [])
+    if result.get("infinite") or any(isinstance(v, float) and math.isinf(v) for v in values):
+        return ("the result contains inf: a division by zero. Check the denominator "
+                "(e.g. a count that is 0, or two tables whose rows don't line up)")
     return None
 
 
@@ -216,6 +234,7 @@ AFTER_RUN = [
     Check("result_is_set", result_is_set, essential=True),
     Check("result_type", result_type, essential=True),
     Check("values_are_plain", values_are_plain),
+    Check("values_are_finite", values_are_finite),
     Check("not_empty", not_empty),
     Check("not_all_zero", not_all_zero),
     Check("money_not_missing", money_not_missing),
