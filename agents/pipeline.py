@@ -6,7 +6,7 @@
     a.plan.source  'rules'           or 'model' when the rules were unsure
     a.stages       [Stage('classify', ...), Stage('retrieve', ...), ...]   the trace
 
-The flow (docs/design.md 0.3; Reviewer and Writer come in 2.6 and 2.7):
+The flow (docs/design.md 0.3; the Writer comes in 2.7):
 
   classify ── clearly unanswerable? ──────────────────────────► can't answer (0 model calls)
      │
@@ -17,11 +17,21 @@ The flow (docs/design.md 0.3; Reviewer and Writer come in 2.6 and 2.7):
      │       no valid plan after 1 retry ────────────────────► failed
   analyze: the Analyst writes code, the sandbox runs it, up to 3 fixes
      │       no working code ─────────────────────────────────► failed
+  review: Reviewer rules, then the Reviewer model (2.6)
+     │       reject, cause analysis ──► analyze again, fresh, with the reason
+     │       reject, cause plan ──────► the model Planner again, with the reason
+     │                                  (it may now refuse ──► can't answer)
+     │       at most 2 send-backs in total, then ────────────► failed
+     │       no valid verdict ─────────────────────────────────► failed
      ▼
-   done (with the plan's assumptions, e.g. "December 2011 is partial")
+   done (with the plan's assumptions, e.g. "December 2011 is partial",
+         and the Reviewer's notes for the report)
 
-This is a plain function on purpose: no queue, no checkpoints, no retries of
-whole stages. Those are infrastructure (Phase 4), and would hide the logic.
+Never an unreviewed answer: every way out of the review is approve, failed or
+can't answer.
+
+This is a plain function on purpose: no queue, no checkpoints. Those are
+infrastructure (Phase 4), and would hide the logic.
 """
 
 import time
@@ -32,13 +42,17 @@ from agents.analyst import AnalystResult, AnalystTask, run_analyst
 from agents.model_layer import complete
 from agents.planner import Plan, make_plan
 from agents.retriever import Retrieval, check_retrieval, retrieve
+from agents.reviewer import Review, Verdict, review
 from mcp_servers.sandbox import runner
 from rules.classifier import Classification, classify
 
 
+MAX_SEND_BACKS = 2         # NFR-12: in total, to the Analyst and the Planner together
+
+
 @dataclass
 class Stage:
-    name: str           # classify | retrieve | plan | analyze
+    name: str           # classify | retrieve | plan | analyze | review
     ms: int
     detail: str         # one line for the trace
 
@@ -51,8 +65,11 @@ class Answer:
     refusal_key: str | None = None        # dictionary 'unanswerable' key, for an early exit
     classification: Classification | None = None
     retrieval: Retrieval | None = None
-    plan: Plan | None = None
-    analysis: AnalystResult | None = None
+    plan: Plan | None = None                  # the latest plan
+    analysis: AnalystResult | None = None     # the latest analysis
+    reviews: list[Verdict] = field(default_factory=list)
+    send_backs: int = 0
+    replaced: list = field(default_factory=list)   # plans and analyses a send-back replaced (still cost tokens)
     stages: list[Stage] = field(default_factory=list)
 
     @property
@@ -64,16 +81,32 @@ class Answer:
         return self.plan.assumptions if self.plan else []
 
     @property
+    def notes(self) -> list[str]:
+        """The approving Reviewer's notes: what the report must mention."""
+        return self.reviews[-1].notes if self.reviews and self.reviews[-1].verdict == "approve" else []
+
+    def _spent(self) -> list[tuple[int, int, int]]:
+        """(calls, input tokens, output tokens) of every plan, analysis and review."""
+        out = []
+        for x in [*self.replaced, self.plan, self.analysis]:
+            if isinstance(x, Plan):
+                out.append((x.calls, x.input_tokens, x.output_tokens))
+            elif isinstance(x, AnalystResult):
+                out.append((len(x.attempts), x.input_tokens, x.output_tokens))
+        out += [(v.calls, v.input_tokens, v.output_tokens) for v in self.reviews]
+        return out
+
+    @property
     def model_calls(self) -> int:
-        return (self.plan.calls if self.plan else 0) + (len(self.analysis.attempts) if self.analysis else 0)
+        return sum(c for c, _, _ in self._spent())
 
     @property
     def input_tokens(self) -> int:
-        return (self.plan.input_tokens if self.plan else 0) + (self.analysis.input_tokens if self.analysis else 0)
+        return sum(i for _, i, _ in self._spent())
 
     @property
     def output_tokens(self) -> int:
-        return (self.plan.output_tokens if self.plan else 0) + (self.analysis.output_tokens if self.analysis else 0)
+        return sum(o for _, _, o in self._spent())
 
 
 def _timed(a: Answer, name: str, started: float, detail: str) -> None:
@@ -99,24 +132,62 @@ def answer(question: str, *, model: Callable = complete,
     _timed(a, "retrieve", t, f"tables {r.tables}" + (f", unsure {r.unsure}" if r.unsure else "")
            + (f", checks failed {failed}" if failed else ""))
 
-    t = time.monotonic()
-    a.plan = p = make_plan(question, retrieval=r, model=model, profile=profile, run_id=run_id)
-    who = "rules" if p.source == "rules" else f"model (rules unsure: {', '.join(p.unsure)})"
-    if p.refusal:
-        a.status, a.reason = "cant_answer", f"The data has no {p.refusal}."
-        _timed(a, "plan", t, f"{who}: refused, missing {p.refusal}")
-        return a
-    if p.failed:
-        a.status, a.reason = "failed", f"no valid plan: {p.failed}"
-        _timed(a, "plan", t, f"{who}: failed: {p.failed}")
-        return a
-    _timed(a, "plan", t, f"{who}: answer {p.answer}, {len(p.steps)} steps")
+    # The Reviewer's reason, for whoever redoes the work (only one is set at a time)
+    feedback: str | None = None          # for the Planner
+    analysis_feedback: str | None = None # for the Analyst
+    while True:
+        t = time.monotonic()
+        if a.plan is None or feedback:   # first plan, or a plan sent back
+            rejected = a.plan
+            if rejected is not None:     # the old plan and the analysis built on it are retired
+                a.replaced += [x for x in (rejected, a.analysis) if x is not None]
+                a.analysis = None
+            a.plan = p = make_plan(question, retrieval=r, model=model, profile=profile, run_id=run_id,
+                                   feedback=feedback, rejected=rejected)
+            feedback = None
+            who = ("model (sent back)" if rejected is not None else
+                   "rules" if p.source == "rules" else f"model (rules unsure: {', '.join(p.unsure)})")
+            if p.refusal:
+                a.status, a.reason = "cant_answer", f"The data has no {p.refusal}."
+                _timed(a, "plan", t, f"{who}: refused, missing {p.refusal}")
+                return a
+            if p.failed:
+                a.status, a.reason = "failed", f"no valid plan: {p.failed}"
+                _timed(a, "plan", t, f"{who}: failed: {p.failed}")
+                return a
+            _timed(a, "plan", t, f"{who}: answer {p.answer}, {len(p.steps)} steps")
 
-    t = time.monotonic()
-    task = AnalystTask(question=question, steps=p.steps, tables=p.tables or r.tables,
-                       output=p.output, rules=r.rules, definitions=p.definitions)
-    a.analysis = out = run_analyst(task, model=model, run_code=run_code, profile=profile, run_id=run_id)
-    _timed(a, "analyze", t, f"{out.status}, {len(out.attempts)} calls, {out.fixes} fixes")
-    if out.status != "ok":
-        a.status, a.reason = "failed", out.reason
-    return a
+        t = time.monotonic()
+        p = a.plan
+        if a.analysis is not None:
+            a.replaced.append(a.analysis)
+        task = AnalystTask(question=question, steps=p.steps, tables=p.tables or r.tables,
+                           output=p.output, rules=r.rules, definitions=p.definitions,
+                           feedback=analysis_feedback)
+        a.analysis = out = run_analyst(task, model=model, run_code=run_code, profile=profile, run_id=run_id)
+        _timed(a, "analyze", t, f"{out.status}, {len(out.attempts)} calls, {out.fixes} fixes"
+               + (" (sent back)" if analysis_feedback else ""))
+        analysis_feedback = None
+        if out.status != "ok":
+            a.status, a.reason = "failed", out.reason
+            return a
+
+        t = time.monotonic()
+        v = review(Review(question, p, out.code or "", out.result), model=model,
+                   profile=profile, run_id=run_id)
+        a.reviews.append(v)
+        _timed(a, "review", t, f"{v.source}: {v.verdict}" + (f" ({v.cause}): {v.reason}" if v.cause else ""))
+        if v.verdict == "approve":
+            return a
+        if v.verdict == "failed":
+            a.status, a.reason = "failed", f"the Reviewer gave no valid verdict: {v.reason}"
+            return a
+        if a.send_backs == MAX_SEND_BACKS:
+            a.status, a.reason = "failed", (f"still rejected after {MAX_SEND_BACKS} send-backs "
+                                            f"({v.cause}): {v.reason}")
+            return a
+        a.send_backs += 1
+        if v.cause == "plan":
+            feedback = v.reason
+        else:
+            analysis_feedback = v.reason

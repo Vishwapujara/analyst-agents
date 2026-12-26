@@ -62,7 +62,11 @@ agents:
               profiles: {local: {provider: groq, model: openai/gpt-oss-120b}}}
   retriever: {reasoning_effort: low,    max_tokens: 1000}
   analyst:   {reasoning_effort: medium, max_tokens: 4000}
-  reviewer:  {reasoning_effort: medium, max_tokens: 2000}
+  # The Reviewer reads question, plan, code and result (step 2.6). A
+  # different, stronger model than the Analyst's: the same small model tends
+  # to share the blind spots that produced the bug.
+  reviewer:  {reasoning_effort: medium, max_tokens: 2000,
+              profiles: {local: {provider: groq, model: openai/gpt-oss-120b}}}
   writer:    {reasoning_effort: low,    max_tokens: 1000}
 
 # Retries for temporary failures (rate limits, server errors, timeouts).

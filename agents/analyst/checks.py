@@ -3,6 +3,9 @@
 Before running the code:
   columns_exist         every column it reads is in a loaded table or created
                         by the code (catches invented names like 'Price')
+  whole_days            a datetime compared with `<= '2011-12-09'` (a date with
+                        no time) stops at midnight and drops the rest of that
+                        day (2.6: the Reviewer model missed it in q11 and q22)
 After running it (code that ran can still be obviously wrong):
   result_is_set         essential: the code set `result`
   result_type           essential: a number, a dict of named numbers, or a DataFrame
@@ -25,6 +28,8 @@ which is why the prompt asks for named numbers and _pct names.
 """
 
 import math
+import re
+from datetime import date, timedelta
 
 from agents.analyst.prompt import (STDOUT_CHARS, Problem, summarize_result,
                                    trim_tail, trim_traceback)
@@ -83,6 +88,26 @@ def _numeric_columns(result: dict) -> list[tuple[str, list[float]]]:
 def columns_exist(code: str) -> str | None:
     unknown = columns.unknown_columns(code)
     return columns.explain(unknown, code) if unknown else None
+
+
+# A date with no time on the right of <= or in between(): on a datetime column
+# that means "until 00:00 that day". Comparisons on .dt.date are fine.
+UPTO_DATE = re.compile(r"(?<![<>=!])<=\s*['\"](\d{4}-\d{2}-\d{2})['\"]")
+BETWEEN = re.compile(r"\.between\(\s*['\"]\d{4}-\d{2}-\d{2}['\"]\s*,\s*['\"](\d{4}-\d{2}-\d{2})['\"]")
+
+
+def whole_days(code: str) -> str | None:
+    for line in code.splitlines():
+        if ".dt.date" in line or ".dt.normalize()" in line:
+            continue
+        m = UPTO_DATE.search(line) or BETWEEN.search(line)
+        if m:
+            day = m.group(1)
+            after = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+            return (f"`{line.strip()[:80]}` compares a datetime with {day!r}, which means "
+                    f"{day} 00:00: the rest of that day is dropped (dates have times). "
+                    f"Use `< '{after}'`, the day after")
+    return None
 
 
 # --- after running (the value is the sandbox's `result`) ------------------------
@@ -229,7 +254,7 @@ def percentages_in_range(result: dict | None) -> str | None:
     return None
 
 
-BEFORE_RUN = [Check("columns_exist", columns_exist)]
+BEFORE_RUN = [Check("columns_exist", columns_exist), Check("whole_days", whole_days)]
 AFTER_RUN = [
     Check("result_is_set", result_is_set, essential=True),
     Check("result_type", result_type, essential=True),
