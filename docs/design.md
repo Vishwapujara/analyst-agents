@@ -512,6 +512,14 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   | Model calls / tokens in | 0 | 0 | 35 / 66K | 40 / 81K |
 
   Run 1's 4 errors led to 3 **general** fixes: the whole-days check (the two misses, q11 and q22, lost 9 December); the `notes` field (g_q16 was rejected for an unreported count of dropped rows: an incomplete report, not a wrong answer); how pandas treats missing values (g_q22 was rejected for a `dropna` that `groupby` already does). Because the prompt was then tuned on the exam, **9 held-out cases were written after the fixes**, with plans from the rule planner and the good ones checked against DuckDB: all 9 right. Run 2's one false reject (g_q09: a merge on stock_code *and* description, which in this data gives the same result) had been approved in run 1: an LLM judge's errors move between runs, so ~1 in 27 is the realistic rate, not 0. The model's notes are noisy (many restate the result); filtering them is the Writer's job (2.7).
+- **End to end, with the Reviewer (Dec 26, 2026):** the 2.5 eval rerun (Planner and Reviewer gpt-oss-120b on Groq, Analyst local qwen 7B):
+
+  | Run | Correct | Refusals / false refusals | Send-backs (ended correct) | Approved but wrong | Model calls | Tokens in | Time |
+  |---|---|---|---|---|---|---|---|
+  | 2.5 run 2 (no Reviewer) | 27/30 | 4/4 / 0 | — | not checked | 37 | 58,538 | 246 s |
+  | **2.6 (Reviewer)** | **28/30** | 4/4 / 1 | 3 (3) | **0** | 68 | 118,100 | 453 s |
+
+  Two of the three send-backs were answers the gold scoring already counted as correct, with code that was **right by luck**: q10 gave products with no returns 0 units instead of their gross units (the top 5 all had returns); q08 did `nunique() - 1` assuming 'Unspecified' exists. The third (q24) named its answer column wrongly (a rule). An eval against gold answers can't see lucky code; the Reviewer can. The two misses were not the Reviewer's: q09, the 7B Analyst found no working code; q15, the model Planner refused "cost the most to buy" as missing cost data (a false refusal; an `average_price` recipe would let the rules plan it). Run 2's misses q12 and q20 were right this time, but the 7B Analyst's misses move between runs, so they are not credited to the Reviewer. The Reviewer doubles the tokens per run (one ~2,500-token call per answered question).
 - **Alternatives:**
   - Rules only: 6/18; the rest needs reading the code against the question.
   - The Analyst's own model as the judge: shares the Analyst's blind spots.
