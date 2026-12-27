@@ -1,4 +1,4 @@
-"""One question, start to finish (step 2.5): every agent connected.
+"""One question, start to finish (steps 2.5-2.8): every agent connected.
 
     a = answer("What was total revenue in the UK in 2011?")
     a.status       'done'            done | cant_answer | failed  (the 3 endings, design 0.3)
@@ -32,17 +32,25 @@ The flow (docs/design.md 0.3):
 Never an unreviewed answer: every way out of the review is approve, failed or
 can't answer.
 
+Limits on every run (2.8, NFR-12; agents/limits.py): every model call and
+sandbox run goes through a Budget that refuses it once the run has used 25
+model calls, 40,000 tokens or 10 minutes. A limit ends the run as failed, with
+the limit named in a.reason and a.stopped_by. Status updates (a.updates, and
+on_status as they happen) say what the run is doing: "planning", "running the
+code (run 2)", "sent back to the Analyst (1 of 2): ...".
+
 This is a plain function on purpose: no queue, no checkpoints. Those are
 infrastructure (Phase 4), and would hide the logic.
 """
 
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Callable
 
 from agents.analyst import AnalystResult, AnalystTask, run_analyst
+from agents.limits import Budget, LimitReached, RunLimits
 from agents.model_layer import complete
 from agents.planner import Plan, make_plan
 from agents.retriever import Retrieval, check_retrieval, retrieve
@@ -51,6 +59,8 @@ from agents.writer import Report, ReportInput
 from agents.writer.agent import Writing, write
 from mcp_servers.storage import store
 from mcp_servers.sandbox import runner
+from observability import tracing
+from rules import switch
 from rules.classifier import Classification, classify
 
 
@@ -62,6 +72,14 @@ class Stage:
     name: str           # classify | retrieve | plan | analyze | review | write
     ms: int
     detail: str         # one line for the trace
+
+
+@dataclass
+class Status:
+    """One status update (2.8): what the run is doing now, for a person watching."""
+    stage: str          # a stage name, or the ending: done | cant_answer | failed
+    message: str
+    seconds: float      # since the run started
 
 
 @dataclass
@@ -82,6 +100,10 @@ class Answer:
     writing: Writing | None = None
     saved: store.Saved | None = None
     stages: list[Stage] = field(default_factory=list)
+    updates: list[Status] = field(default_factory=list)   # status updates, in order (2.8)
+    used: dict = field(default_factory=dict)              # model calls, tokens, seconds, code runs
+    stopped_by: str | None = None                         # the limit that ended the run, if any
+    trace_id: str | None = None                           # the run's trace (2.9), when tracing is on
 
     @property
     def result(self) -> dict | None:
@@ -130,14 +152,20 @@ def new_run_id() -> str:
     return f"run-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
 
 
-def _write_and_save(a: Answer, model: Callable, profile: str | None, save: Callable | None) -> None:
+def _write_and_save(a: Answer, model: Callable, profile: str | None, save: Callable | None,
+                    say: Callable[[str, str], None]) -> None:
+    say("write", "writing the report")
     t = time.monotonic()
-    inp = ReportInput(a.question, a.plan, a.analysis.code or "", a.result, notes=a.notes,
-                      run={"run_id": a.run_id, "model_calls": a.model_calls,
-                           "input_tokens": a.input_tokens, "send_backs": a.send_backs})
-    a.report, a.writing = write(inp, model=model, profile=profile, run_id=a.run_id)
-    if save is not None:
-        a.saved = save(a.run_id, a.report.files)
+    with tracing.stage("write") as sp:
+        inp = ReportInput(a.question, a.plan, a.analysis.code or "", a.result, notes=a.notes,
+                          run={"run_id": a.run_id, "model_calls": a.model_calls,
+                               "input_tokens": a.input_tokens, "send_backs": a.send_backs})
+        a.report, a.writing = write(inp, model=model, profile=profile, run_id=a.run_id)
+        if save is not None:
+            a.saved = save(a.run_id, a.report.files)
+        tracing.set_attrs(sp, sentence_by=a.writing.sentence_by, problems=a.writing.problems,
+                          dropped_notes=a.writing.dropped_notes, chart=a.report.chart is not None,
+                          saved=a.saved.location if a.saved else None)
     _timed(a, "write", t, f"sentence by {a.writing.sentence_by}"
            + (f", dropped notes {len(a.writing.dropped_notes)}" if a.writing.dropped_notes else "")
            + (f", saved {a.saved.location}" if a.saved else ""))
@@ -145,22 +173,72 @@ def _write_and_save(a: Answer, model: Callable, profile: str | None, save: Calla
 
 def answer(question: str, *, model: Callable = complete,
            run_code: Callable = runner.run, profile: str | None = None,
-           run_id: str | None = None, save: Callable | None = store.save_report) -> Answer:
-    """save=None: write the report but don't store it (tests, evals)."""
+           run_id: str | None = None, save: Callable | None = store.save_report,
+           limits: RunLimits | None = None, on_status: Callable[[Status], None] | None = None,
+           clock: Callable[[], float] = time.monotonic) -> Answer:
+    """save=None: write the report but don't store it (tests, evals).
+    limits: the run's hard ends (2.8); on_status: called with each status update.
+    Each run is one trace (2.9) when tracing is set up (observability/tracing.py)."""
     a = Answer(question, run_id=run_id or new_run_id())
-    run_id = a.run_id
+    budget = Budget(limits, clock)
 
+    def say(stage: str, message: str) -> None:
+        u = Status(stage, message, round(budget.seconds, 1))
+        a.updates.append(u)
+        if on_status:
+            on_status(u)
+
+    # Order matters: the limit is checked first, so a refused call leaves no model span
+    guarded_model = budget.guard_model(tracing.traced_model(model))
+    guarded_code = budget.guard_code(tracing.traced_code(run_code),
+                                     on_run=lambda n: say("analyze", f"running the code (run {n})"))
+    with tracing.tracer.start_as_current_span("run") as root:
+        a.trace_id = tracing.trace_id(root)
+        tracing.set_attrs(root, run_id=a.run_id, question=question, release=tracing.release(),
+                          rules="on" if switch.enabled() else "off",
+                          limits=asdict(budget.limits))
+        try:
+            _run(a, say, guarded_model, guarded_code, profile, save)
+        except LimitReached as e:
+            stage = a.updates[-1].stage if a.updates else "classify"
+            a.status, a.reason, a.stopped_by = "failed", str(e), e.limit
+            a.stages.append(Stage(stage, 0, f"stopped: {e}"))
+        a.used = budget.used()
+        tracing.set_attrs(root, status=a.status, reason=a.reason, stopped_by=a.stopped_by,
+                          send_backs=a.send_backs, **{f"used__{k}": v for k, v in a.used.items()})
+        if a.status == "failed":
+            root.set_status(tracing.Status(tracing.StatusCode.ERROR, a.reason or "failed"))
+    say(a.status, a.reason if a.status != "done" else
+        f"done in {a.used['seconds']} s" + (f", report saved to {a.saved.location}" if a.saved else ""))
+    return a
+
+
+def _run(a: Answer, say: Callable[[str, str], None], model: Callable, run_code: Callable,
+         profile: str | None, save: Callable | None) -> None:
+    """The flow itself, one span per stage. Every ending sets a.status and
+    returns; a limit raises LimitReached."""
+    question, run_id = a.question, a.run_id
+    say("classify", "checking the question")
     t = time.monotonic()
-    a.classification = c = classify(question)
-    if c.early_exit:
+    with tracing.stage("classify") as sp:
+        a.classification = c = classify(question)
+        tracing.set_attrs(sp, question__tags=c.tags,
+                          early_exit=c.early_exit.reason if c.early_exit and switch.enabled() else None)
+    if c.early_exit and switch.enabled():   # rules off (2.10): no early exit, the Planner decides
         a.status, a.reason, a.refusal_key = "cant_answer", c.early_exit.message, c.early_exit.reason
         _timed(a, "classify", t, f"early exit: {c.early_exit.reason} ({', '.join(c.early_exit.matched)})")
-        return a
-    _timed(a, "classify", t, f"tags {c.tags}")
+        return
+    _timed(a, "classify", t, f"tags {c.tags}" + ("" if switch.enabled() else " (rules off: no early exit)"))
 
+    say("retrieve", "finding the tables and data rules")
     t = time.monotonic()
-    a.retrieval = r = retrieve(question)
-    failed = [f"{x.name}: {x.message}" for x in check_retrieval(r) if not x.passed]
+    with tracing.stage("retrieve") as sp:
+        a.retrieval = r = retrieve(question)
+        checks = check_retrieval(r)
+        tracing.set_attrs(sp, tables=r.tables, prompt__modules=r.rules, definitions=r.definitions,
+                          unsure=r.unsure)
+        tracing.record_checks(sp, "retriever", checks)
+    failed = [f"{x.name}: {x.message}" for x in checks if not x.passed]
     _timed(a, "retrieve", t, f"tables {r.tables}" + (f", unsure {r.unsure}" if r.unsure else "")
            + (f", checks failed {failed}" if failed else ""))
 
@@ -174,19 +252,26 @@ def answer(question: str, *, model: Callable = complete,
             if rejected is not None:     # the old plan and the analysis built on it are retired
                 a.replaced += [x for x in (rejected, a.analysis) if x is not None]
                 a.analysis = None
-            a.plan = p = make_plan(question, retrieval=r, model=model, profile=profile, run_id=run_id,
-                                   feedback=feedback, rejected=rejected)
+            say("plan", "planning again: the Reviewer sent the plan back" if rejected is not None else "planning")
+            with tracing.stage("plan", sent_back=rejected is not None, feedback=feedback) as sp:
+                a.plan = p = make_plan(question, retrieval=r, model=model, profile=profile, run_id=run_id,
+                                       feedback=feedback, rejected=rejected)
+                tracing.set_attrs(sp, source=p.source, metric=p.metric, answer=p.answer,
+                                  filters=p.filters, group=p.group, top_n=p.top_n,
+                                  definitions=p.definitions, unsure=p.unsure, refusal=p.refusal,
+                                  failed=p.failed, problems=p.problems, steps=len(p.steps),
+                                  adapter_changes=[str(x) for x in p.changes])
             feedback = None
             who = ("model (sent back)" if rejected is not None else
                    "rules" if p.source == "rules" else f"model (rules unsure: {', '.join(p.unsure)})")
             if p.refusal:
                 a.status, a.reason = "cant_answer", f"The data has no {p.refusal}."
                 _timed(a, "plan", t, f"{who}: refused, missing {p.refusal}")
-                return a
+                return
             if p.failed:
                 a.status, a.reason = "failed", f"no valid plan: {p.failed}"
                 _timed(a, "plan", t, f"{who}: failed: {p.failed}")
-                return a
+                return
             _timed(a, "plan", t, f"{who}: answer {p.answer}, {len(p.steps)} steps")
 
         t = time.monotonic()
@@ -196,31 +281,72 @@ def answer(question: str, *, model: Callable = complete,
         task = AnalystTask(question=question, steps=p.steps, tables=p.tables or r.tables,
                            output=p.output, rules=r.rules, definitions=p.definitions,
                            feedback=analysis_feedback)
-        a.analysis = out = run_analyst(task, model=model, run_code=run_code, profile=profile, run_id=run_id)
+        say("analyze", "writing the code again: the Reviewer sent it back" if analysis_feedback
+            else "writing the code")
+        with tracing.stage("analyze", sent_back=analysis_feedback is not None,
+                           feedback=analysis_feedback, prompt__modules=r.rules) as sp:
+            a.analysis = out = run_analyst(task, model=model, run_code=run_code, profile=profile, run_id=run_id)
+            tracing.set_attrs(sp, status=out.status, attempts=len(out.attempts), fixes=out.fixes,
+                              reason=out.reason)
+            for at in out.attempts:
+                tracing.record_checks(sp, f"analyst.attempt{at.number}", at.checks)
         _timed(a, "analyze", t, f"{out.status}, {len(out.attempts)} calls, {out.fixes} fixes"
                + (" (sent back)" if analysis_feedback else ""))
         analysis_feedback = None
         if out.status != "ok":
             a.status, a.reason = "failed", out.reason
-            return a
+            return
 
+        say("review", "reviewing the answer")
         t = time.monotonic()
-        v = review(Review(question, p, out.code or "", out.result), model=model,
-                   profile=profile, run_id=run_id)
+        with tracing.stage("review") as sp:
+            v = review(Review(question, p, out.code or "", out.result), model=model,
+                       profile=profile, run_id=run_id)
+            tracing.set_attrs(sp, verdict=v.verdict, cause=v.cause, reason=v.reason, by=v.source,
+                              notes=v.notes, problems=v.problems)
+            tracing.record_checks(sp, "reviewer", v.checks)
         a.reviews.append(v)
         _timed(a, "review", t, f"{v.source}: {v.verdict}" + (f" ({v.cause}): {v.reason}" if v.cause else ""))
         if v.verdict == "approve":
-            _write_and_save(a, model, profile, save)
-            return a
+            _write_and_save(a, model, profile, save, say)
+            return
         if v.verdict == "failed":
             a.status, a.reason = "failed", f"the Reviewer gave no valid verdict: {v.reason}"
-            return a
+            return
         if a.send_backs == MAX_SEND_BACKS:
             a.status, a.reason = "failed", (f"still rejected after {MAX_SEND_BACKS} send-backs "
                                             f"({v.cause}): {v.reason}")
-            return a
+            return
         a.send_backs += 1
+        say("review", f"sent back to the {'Planner' if v.cause == 'plan' else 'Analyst'} "
+            f"({a.send_backs} of {MAX_SEND_BACKS}): {v.reason}")
         if v.cause == "plan":
             feedback = v.reason
         else:
             analysis_feedback = v.reason
+
+def main() -> None:
+    """Ask one question from the terminal and watch it run:
+
+        uv run python -m agents.pipeline "What was total revenue in the UK in 2011?"
+    """
+    import argparse
+    ap = argparse.ArgumentParser(description="Answer one question, with live status updates.")
+    ap.add_argument("question")
+    ap.add_argument("--profile", default=None)
+    ap.add_argument("--no-save", action="store_true", help="don't store the report")
+    ap.add_argument("--trace", action="store_true",
+                    help=f"send the trace to Jaeger ({tracing.DEFAULT_ENDPOINT})")
+    args = ap.parse_args()
+    tracing_on = tracing.setup(tracing.DEFAULT_ENDPOINT if args.trace else None)
+    a = answer(args.question, profile=args.profile, save=None if args.no_save else store.save_report,
+               on_status=lambda u: print(f"[{u.seconds:6.1f} s] {u.stage:11} {u.message}", flush=True))
+    print(f"\n{a.status.upper()}: " + (a.report.sentence if a.report else a.reason or ""))
+    print(f"used: {a.used}")
+    if tracing_on:
+        tracing.flush()
+        print(f"trace: {tracing.trace_url(a.trace_id)}")
+
+
+if __name__ == "__main__":
+    main()

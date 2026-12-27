@@ -225,3 +225,24 @@ def test_counts_are_scored_exactly():
     result = {"type": "json", "value": {"products": 3814}}
     assert score(result, {"kind": "number", "key": "products"}, gold)[0]
     assert not score(result, {"kind": "number", "key": "products", "tolerance": 0}, gold)[0]
+
+
+# --- rules off (2.10): the comparison run ---------------------------------------------
+
+def test_with_rules_off_there_is_no_early_exit_and_the_model_planner_decides(monkeypatch):
+    monkeypatch.setenv("RULES", "off")
+    refuse = {**PLAN, "answerable": False, "missing_data": "cost or profit data"}
+    model = ScriptedModel(f"```json\n{json.dumps(refuse)}\n```")
+    a = answer("What was our profit margin in 2011?", model=model, run_code=sandbox())
+    assert a.status == "cant_answer" and a.refusal_key is None and model.agents == ["planner"]
+    assert "rules off" in a.stages[0].detail
+
+
+def test_with_rules_off_even_a_question_the_rules_can_plan_goes_to_the_model(monkeypatch):
+    monkeypatch.setenv("RULES", "off")
+    plan = {**PLAN, "answer": "net_revenue", "steps": ["sum net revenue for the UK in 2011"],
+            "output": "a dict with key net_revenue"}
+    model = ScriptedModel(f"```json\n{json.dumps(plan)}\n```", CODE, APPROVE, "Revenue was £7,590,460.61.")
+    a = answer("What was total revenue in the UK in 2011?", model=model, run_code=sandbox(ran(UK)))
+    assert a.plan.source == "model" and a.plan.unsure == ["rules_off"]
+    assert model.agents == ["planner", "analyst", "reviewer", "writer"]

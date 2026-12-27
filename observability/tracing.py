@@ -1,0 +1,165 @@
+"""Tracing (step 2.9, NFR-18): every run as an OpenTelemetry trace.
+
+    run  (run_id, question, status, used tokens/calls/seconds, release, rules on/off)
+    ├── classify   question tags, early exit
+    ├── retrieve   tables, prompt modules chosen, its checks (events)
+    ├── plan       rules or model, metric, filters, refusal
+    │   └── model planner          tokens, cost, latency
+    ├── analyze    status, fixes
+    │   ├── model analyst
+    │   ├── sandbox run            status, error
+    │   └── ...                    one pair per attempt; every check is an event
+    ├── review     verdict, cause, reason, its checks (events)
+    │   └── model reviewer
+    └── write      sentence by template/model/fallback, saved location
+
+Off unless switched on: with no exporter the OpenTelemetry API is a no-op, so
+tests, CI and evals pay nothing. To send traces to Jaeger (docker compose file
+next to this one):
+
+    docker compose -f observability/docker-compose.yml up -d     # UI: http://localhost:16686
+    uv run python -m agents.pipeline --trace "What was total revenue in the UK in 2011?"
+
+or set OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 for any command.
+
+Why OpenTelemetry and not our own JSON log: the same spans go to Jaeger now and
+to AWS X-Ray in Phase 5 by changing the exporter, not the code (design 0.5).
+Model-call attributes use the OpenTelemetry GenAI names (gen_ai.*), so any
+tool that knows them can show tokens per model.
+"""
+
+import os
+import subprocess
+from contextlib import contextmanager
+from functools import cache
+from typing import Callable, Iterable
+
+from opentelemetry import trace
+from opentelemetry.trace import Span, Status, StatusCode
+
+SERVICE = "analyst-agents"
+DEFAULT_ENDPOINT = "http://localhost:4318"
+JAEGER_UI = "http://localhost:16686"
+
+tracer = trace.get_tracer(SERVICE)
+
+
+@cache
+def release() -> str:
+    """The code version a run used: the git commit, '+dirty' with uncommitted changes."""
+    try:
+        sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                             timeout=2).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, timeout=2).stdout.strip()
+        return (sha or "unknown") + ("+dirty" if dirty else "")
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def setup(endpoint: str | None = None, exporter=None) -> bool:
+    """Send spans somewhere: to `exporter` (tests), or by OTLP over HTTP to
+    `endpoint` / $OTEL_EXPORTER_OTLP_ENDPOINT (Jaeger). False: tracing stays off."""
+    endpoint = endpoint or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT")
+    if exporter is None and not endpoint:
+        return False
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
+
+    if exporter is None:
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+        processor = BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint.rstrip("/") + "/v1/traces"))
+    else:
+        processor = SimpleSpanProcessor(exporter)
+    provider = TracerProvider(resource=Resource.create(
+        {"service.name": SERVICE, "service.version": release()}))
+    provider.add_span_processor(processor)
+    trace.set_tracer_provider(provider)
+    return True
+
+
+def flush() -> None:
+    provider = trace.get_tracer_provider()
+    if hasattr(provider, "force_flush"):
+        provider.force_flush()
+
+
+def trace_id(span: Span) -> str | None:
+    ctx = span.get_span_context()
+    return format(ctx.trace_id, "032x") if ctx.is_valid else None
+
+
+def trace_url(tid: str | None) -> str | None:
+    return f"{JAEGER_UI}/trace/{tid}" if tid else None
+
+
+def _clean(value):
+    """Span attributes must be str, bool, int, float or a list of one of those."""
+    if value is None:
+        return None
+    if isinstance(value, (str, bool, int, float)):
+        return value
+    if isinstance(value, dict):
+        return [f"{k}={v}" for k, v in value.items()]
+    if isinstance(value, (list, tuple, set)):
+        return [str(v) for v in value]
+    return str(value)
+
+
+def set_attrs(span: Span, **attrs) -> None:
+    for k, v in attrs.items():
+        if (v := _clean(v)) is not None:
+            span.set_attribute(k.replace("__", "."), v)
+
+
+def record_checks(span: Span, agent: str, checks: Iterable) -> None:
+    """Every rule check as a span event: which ran, which passed, what failed."""
+    failed = []
+    for c in checks:
+        span.add_event("check", {"agent": agent, "check.name": c.name, "check.passed": c.passed,
+                                 **({"check.message": c.message} if c.message else {})})
+        if not c.passed:
+            failed.append(c.name)
+    if failed:
+        span.set_attribute(f"checks.failed.{agent}", failed)
+
+
+@contextmanager
+def stage(name: str, **attrs):
+    with tracer.start_as_current_span(name) as span:
+        set_attrs(span, stage=name, **attrs)
+        yield span
+
+
+def traced_model(model: Callable) -> Callable:
+    """A span per model call, with tokens, cost and latency (GenAI names)."""
+    def call(agent, messages, **kwargs):
+        with tracer.start_as_current_span(f"model {agent}") as span:
+            set_attrs(span, agent=agent, step=kwargs.get("step"), gen_ai__operation__name="chat")
+            try:
+                r = model(agent, messages, **kwargs)
+            except Exception as e:
+                span.record_exception(e)
+                span.set_status(Status(StatusCode.ERROR, str(e)[:200]))
+                raise
+            set_attrs(span, gen_ai__system=r.provider, gen_ai__request__model=r.model,
+                      gen_ai__usage__input_tokens=r.input_tokens,
+                      gen_ai__usage__output_tokens=r.output_tokens,
+                      cost_usd=r.cost_usd, latency_ms=r.latency_ms,
+                      gen_ai__response__finish_reasons=[r.finish_reason or ""])
+            return r
+    return call
+
+
+def traced_code(run_code: Callable) -> Callable:
+    """A span per sandbox run: its status and error type."""
+    def run(code, *args, **kwargs):
+        with tracer.start_as_current_span("sandbox run") as span:
+            set_attrs(span, code_lines=code.count("\n") + 1)
+            r = run_code(code, *args, **kwargs)
+            set_attrs(span, status=getattr(r, "status", None), error=getattr(r, "error_type", None))
+            if getattr(r, "status", "ok") != "ok":
+                span.set_status(Status(StatusCode.ERROR, str(getattr(r, "error", ""))[:200]))
+            return r
+    return run

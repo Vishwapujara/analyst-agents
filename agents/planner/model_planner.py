@@ -33,7 +33,7 @@ from agents.planner.rules_planner import Plan
 from agents.planner.rules_planner import plan as rules_plan
 from agents.retriever import Retrieval, retrieve
 from data import dictionary
-from rules import prompts
+from rules import prompts, switch
 from rules.checks import Check, first_failure, run_checks
 
 MAX_RETRIES = 1
@@ -50,6 +50,7 @@ WHY = {   # the rule planner's unsure reasons, said so the model can act on them
     "group_not_supported": "it asks for a ratio per group",
     "period_outside_data": "its period is outside the data",
     "sent_back": "a reviewer rejected the earlier plan (below)",
+    "rules_off": "the rule planner is switched off for this run: plan the question yourself",
 }
 
 EXAMPLE_QUESTIONS = ["What was total revenue in Germany in 2010?",
@@ -234,13 +235,17 @@ def make_plan(question: str, *, retrieval: Retrieval | None = None,
               model: Callable[..., ModelResponse] = complete, profile: str | None = None,
               run_id: str | None = None, feedback: str | None = None,
               rejected: Plan | None = None) -> Plan:
-    """Rules first; the model only when the rules are unsure (ADR-12).
+    """Rules first; the model only when the rules are unsure (ADR-12), or
+    for every question when the rules layer is off (RULES=off, 2.10).
 
     A plan sent back by the Reviewer (`feedback`, 2.6) always goes to the
     model: the rules would only write the same plan again."""
     if feedback:
         return model_plan(question, ["sent_back"], retrieval or retrieve(question), model=model,
                           profile=profile, run_id=run_id, feedback=feedback, rejected=rejected)
+    if not switch.enabled():   # rules off (2.10): the semantic layer is a rule too
+        return model_plan(question, ["rules_off"], retrieval or retrieve(question),
+                          model=model, profile=profile, run_id=run_id)
     p = rules_plan(question)
     if not p.unsure:
         return p

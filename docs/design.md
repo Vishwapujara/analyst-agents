@@ -547,6 +547,66 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - HTML reports: styling work before there is a UI; Markdown renders on GitHub and converts later.
 - **Consequences:** most reports cost no Writer tokens; a new metric needs a subject phrase in the template (or it goes to the model). A report never states a number that no code produced, at worst it says "the answer is in the table below".
 
+### ADR-15: Run limits in one wrapper around the model and the sandbox; status updates as the run goes *(decided Dec 27, 2026, step 2.8)*
+
+- **Context:** NFR-12 wants every run bounded: ~25 model calls, a token cap and 10 minutes, "all to confirm", with tests that force each limit. The send-back loop (2.6) and the fix loop (2.2) each have their own limit, but nothing bounded a whole run.
+- **Decision:**
+  - **A `Budget` wraps the two things that cost money or time:** the model callable and the sandbox's `run_code` (`agents/limits.py`). Every agent's calls pass through it, so no agent, and no future one, can forget a check. The agents don't know limits exist.
+  - **Checked before each call:** calls ≥ 25, tokens ≥ 40,000 or time ≥ 600 s → `LimitReached`, and the pipeline ends the run as **failed, with the limit named** (`a.stopped_by`, `a.reason`). A limit never turns into an unreviewed answer.
+  - **The numbers, from measurements:** a normal run used ~4.5K tokens, one with a send-back ~15K. The full run on Dec 27 had a largest run of **25K tokens and 12 calls**, so 40K / 25 leave room for a bad-but-honest run and stop a runaway. The worst case the loops allow is ~26 calls, so 25 is a real cap, not decoration.
+  - **Status updates** (`a.updates`, and `on_status` live): "planning", "running the code (run 2)", "sent back to the Analyst (1 of 2): …". `python -m agents.pipeline "question"` prints them as they happen.
+- **Tests force each limit** (`tests/agents/test_limits.py`, scripted model and a fake clock). A mutation check removed the model guard, the sandbox guard and the limit handling in turn: each broke the tests.
+- **Alternatives:** checks inside each agent (5 places to forget one); a thread with a timeout to stop a call mid-flight (can't cleanly cancel an HTTP call or the sandbox, which has its own 30 s limit anyway, so a run can overrun 10 minutes by at most one call); one limit on cost in $ (free models cost $0, so it would never fire on the laptop).
+- **Consequences:** the 10-minute limit is checked between calls, not during one. Phase 4's worker gets the same Budget; the queue's visibility timeout must be longer than 10 minutes.
+
+### ADR-16: Tracing with OpenTelemetry, off unless switched on; Jaeger locally *(decided Dec 27, 2026, step 2.9)*
+
+- **Context:** NFR-18: for any run, see every step's timing, each model call's tokens and cost, each code execution, Reviewer rejections and rule-check results. Until now the trace was a list of one-line `Stage`s.
+- **Decision:**
+  - **One trace per run** (`observability/tracing.py`): a `run` span (run ID, question, status, release, rules on/off, what was used) → a span per **stage** → a span per **model call** and **sandbox run**. Model calls use the OpenTelemetry **GenAI attribute names** (`gen_ai.usage.input_tokens`, …).
+  - **Every rule check is a span event** (name, passed, message), and failed ones are listed on the span. The question's tags and the prompt modules chosen are attributes.
+  - **Off unless switched on:** with no exporter the OpenTelemetry API does nothing, so tests, CI and evals pay nothing. `--trace` (or `OTEL_EXPORTER_OTLP_ENDPOINT`) sends spans over OTLP/HTTP to **Jaeger 2.23 in Docker** (`observability/docker-compose.yml`). Tests use an in-memory exporter.
+  - The guards wrap the tracing, so a refused call leaves no model span; the run span is marked as an error with the limit.
+- **Found by the first trace:** when a Reviewer *rule* rejected an answer, its checks were passed in the position of `notes`, so the trace showed no failed check and "notes" held check objects. No visible effect yet (notes are read only on approve), but it hid the reason. Fixed with a keyword argument and a test.
+- **Alternatives:** our own JSON log per run (we'd rebuild a viewer, and Phase 5 would need a rewrite for X-Ray); LangSmith or Langfuse (hosted, a second place for data to go, and tied to one vendor's view; OpenTelemetry goes to any of them later); always on (every test would need a collector).
+- **Consequences:** Phase 5 changes the exporter (X-Ray / ADOT), not the code. Traces in Jaeger are in memory: gone when the container stops (fine locally).
+
+### ADR-17: The eval runner, and what the rules are worth *(decided Dec 27, 2026, step 2.10)*
+
+- **Context:** NFR-17: what the rules save is measured, not assumed. The runner from 2.5 scored accuracy and tokens; the build plan wanted time and cost too, and a run with the rules off.
+- **Decision:**
+  - **One runner** (`evals/e2e_check.py`): accuracy (the gold answers, by kind), endings, model calls, tokens, **time p50/p95**, and **cost twice**: as charged ($0 on Ollama and Groq's free tier) and at the paid eval model's price (gpt-oss-120b on DeepInfra via OpenRouter, $0.037 / $0.17 per 1M tokens, checked Dec 27), so free runs still say what they'd cost. `--rules both` runs on, then off, and writes `comparison.md`.
+  - **"Rules off" made real:** building the runner found that `RULES=off` didn't reach the classifier's early exit or the rule Planner, so a "rules off" run was still ~90% rules. Now rules off means no early exit, the model Planner plans everything, every data rule in every prompt, and only essential checks.
+  - **A `compare` profile** for the comparison: the Analyst and Writer on local qwen as usual, the Planner and Reviewer on OpenRouter instead of Groq. Rules off needs ~6K Groq tokens a question, and both runs don't fit in Groq's 200K a day; one pinned host for both sides keeps it fair. Cost of the whole comparison: **$0.015**.
+- **Measured** (Dec 27, `runs/eval-20261227-154619`, 30 questions each):
+
+  | | Rules on | Rules off |
+  |---|---|---|
+  | Correct | 23/30 | 22/30 |
+  | **Wrong answers approved** | **0** | **4** |
+  | Failed (gave up) | 6 | 3 |
+  | Model calls | 90 | 139 |
+  | Tokens (in + out) | 180K | 309K |
+  | Cost at the eval price | $0.0099 | $0.0174 |
+  | Time per question, p50 / p95 | 36 s / 133 s | 52 s / 258 s |
+
+  **The rules don't move accuracy much (±1 is noise); they change the kind of error and the cost.** With rules off, 4 wrong answers got through the Reviewer: shares returned as fractions (13.57% as 0.14, a 3.65% return rate as 0.04) and results missing the asked-for column. Every miss with rules on was an honest failure. The rules cut tokens 41%, cost 43%, typical time 30% and the slowest runs by half.
+- **Also found by the full runs:** the Analyst (qwen 7B) is the weakest link: most failures with rules on are it repeating broken code, and it varies run to run (q07, q16, q22 right on Dec 26, failed on Dec 27). A result with the right numbers but the group column misnamed (q05) passed review, so a new Reviewer rule, `group_columns_present`, now checks it (0 false rejects on the exam's 27 good answers). Groq's per-minute limit failed one question after 3 attempts, so rate-limited calls now get 5 (waits of 2, 4, 8, 16 s).
+- **Alternatives:** comparing on a subset (one question is ~3%: too noisy); counting accuracy only (it would call the rules worthless, and miss both the silent errors and the cost); the free tier tomorrow (same result a day later, for $0.015 less).
+- **Consequences:** the numbers for the write-up (9.1) and the cost report (8.5). The next accuracy gain is the Analyst model, not more rules: to measure when the cloud brings Bedrock models (Phase 4).
+
+### ADR-18: Per-agent tests by record and replay; which tests run when *(decided Dec 27, 2026, step 2.11)*
+
+- **Context:** a change to one agent's prompt shouldn't need a 10-minute, 150K-token full eval to test, and a full eval can't say which agent got worse. The build plan asked for per-agent tests on saved inputs (the checkpoints), scored against gold, with a rule for which tests run when.
+- **Decision:**
+  - **Record:** every eval run writes each agent's input and output per question (`evals/baseline.py`, `baseline-rules-on.json` next to the run). The promoted copy is the **baseline**, `evals/baseline/rules-on.json` (committed: plans, code and aggregated results, no raw data).
+  - **Replay** (`evals/agent_check.py --agent X`): the saved inputs go into agent X only. **Scored against the gold answers**, not the old output. The old output is compared **by meaning** (the plan's metric, filters and grouping; the result's numbers; the verdict) to label each question same / changed / fixed / **REGRESSED**.
+  - **Promotion:** a new run replaces a question's entry only if it is **at least as correct**. When an agent's outputs change, the agents after it have stale inputs, and the promote command names them.
+  - **Which tests run when** (`evals/which_tests.py`, from `git diff`): always pytest; **one agent** changed → its replay check + the **5-question smoke test** (`--smoke`: q03, q05, q17, q20, q27, one per path); **rules, dictionary, model config, model layer, orchestrator or several agents** → the full eval; docs, tests or tracing only → pytest alone.
+- **Limits of replay:** it covers the recorded path only. The fix and send-back loops are still tested by the full eval, and by the scripted-model tests.
+- **Alternatives:** recording the raw model replies and replaying them (that tests the code around the model, which the scripted tests already do, not the agent's behaviour on a change); comparing outputs by text (a reworded sentence isn't a regression); always the full eval (slow, Groq's daily limit fits about two a day).
+- **Consequences:** a planner change on rule-planned questions costs 0 tokens to check. The baseline must be refreshed after big changes, and the promote rule stops a worse run from overwriting it.
+
 ### Phase 1 data decisions *(Dec 15, 2026)*
 
 | Decision | Choice | Why | Effect on the gold answers |

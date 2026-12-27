@@ -233,14 +233,14 @@ def test_bad_request_is_not_retried(net, cfg):
 
 
 def test_server_errors_give_up_after_max_attempts(net, cfg):
-    net.responses += [err(503), err(503), err(503)]
+    net.responses += [err(503)] * 5
     log = CallLog()
     with pytest.raises(ModelError) as e:
         complete("analyst", MESSAGES, log=log)
     assert e.value.retryable
-    assert len(net.bodies) == 3
-    assert net.slept == [2.0, 4.0]  # exponential backoff
-    assert log.records[0].attempts == 3 and not log.records[0].ok
+    assert len(net.bodies) == 5
+    assert net.slept == [2.0, 4.0, 8.0, 16.0]  # exponential backoff, capped at 30 s
+    assert log.records[0].attempts == 5 and not log.records[0].ok
 
 
 # --- record and replay ------------------------------------------------------------------
