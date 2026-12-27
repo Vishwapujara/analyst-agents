@@ -160,3 +160,40 @@ by the storage MCP server under `reports/<run_id>/` (not committed).
     uv run python -m evals.writer_check            # reports for the exam's correct answers
     uv run python -m mcp_servers.storage.server    # the storage tools over MCP
 
+
+## Run limits and status (Phase 2, step 2.8)
+
+Every run has a hard end (design.md ADR-15): at most **25 model calls, 40,000
+tokens and 10 minutes**, checked before every model call and code run. A run
+that hits one ends as failed, with the limit named. Status updates say what a
+run is doing as it happens:
+
+    uv run python -m agents.pipeline "What was total revenue in the UK in 2011?"
+
+## Tracing (Phase 2, step 2.9)
+
+Each run is one OpenTelemetry trace (ADR-16): a span per stage, model call and
+code run, with tokens, cost, question tags, prompt modules and every rule check.
+Off unless switched on; locally the traces go to Jaeger in Docker:
+
+    docker compose -f observability/docker-compose.yml up -d    # UI: http://localhost:16686
+    uv run python -m agents.pipeline --trace "Which customer spent the most?"
+
+## Eval runner (Phase 2, step 2.10)
+
+All 30 questions, scored on accuracy, time and cost, with the rules layer on,
+off, or both (ADR-17). Cost is shown as charged and at the paid eval model's price.
+
+    uv run python -m evals.e2e_check                          # rules on (Ollama + Groq)
+    uv run python -m evals.e2e_check --rules both --profile compare   # the comparison
+
+## Per-agent tests (Phase 2, step 2.11)
+
+Every eval records each agent's input and output per question; the baseline is
+`evals/baseline/rules-on.json` (ADR-18). One agent can then be tested on its own,
+by replaying its saved inputs, and scored against the gold answers:
+
+    uv run python -m evals.which_tests                    # which tests this change needs
+    uv run python -m evals.agent_check --agent analyst    # replay one agent
+    uv run python -m evals.e2e_check --smoke              # 5 questions, one per path
+    uv run python -m evals.agent_check --promote runs/eval-.../baseline-rules-on.json

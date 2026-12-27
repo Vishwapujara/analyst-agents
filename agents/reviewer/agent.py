@@ -141,7 +141,7 @@ def review(r: Review, *, model: Callable[..., ModelResponse] = complete,
     checks = review_rules(r, rules_on=rules_on)
     failed = first_failure(checks)
     if failed:
-        return Verdict("reject", "analysis", f"{failed.name}: {failed.message}", "rules", checks)
+        return Verdict("reject", "analysis", f"{failed.name}: {failed.message}", "rules", checks=checks)
 
     v = Verdict("failed", source="model", checks=checks)
     messages = [{"role": "system", "content": system_prompt(r)},

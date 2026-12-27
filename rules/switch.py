@@ -5,6 +5,7 @@ comparison in 2.10 (NFR-17: what the rules save is measured, not assumed).
 
 With rules off:
   - no question classifier and no early exit
+  - no rule-based plans: the model Planner plans every question (2.10)
   - every data rule goes into every prompt (no selection by tags)
   - only essential checks run (e.g. "the code set `result`"), not the
     sanity checks ("not empty", "percentages 0-100", "columns exist")

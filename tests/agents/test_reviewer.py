@@ -145,7 +145,7 @@ def test_months_inside_the_period_pass():
 
 def test_every_rule_runs_and_is_recorded():
     names = [r.name for r in review_rules(review(NET, answer="net_revenue"), rules_on=True)]
-    assert names == ["answer_present", "top_n_rows", "parts_add_up", "groups_are_real",
+    assert names == ["answer_present", "group_columns_present", "top_n_rows", "parts_add_up", "groups_are_real",
                      "filters_respected"]
 
 
@@ -189,6 +189,8 @@ def test_a_failed_rule_rejects_without_a_model_call():
     v = run_review(review(js({"net_revenue": 100.0, "gross_sales": 100.0, "returns_value": 10.0})), model=model)
     assert (v.verdict, v.cause, v.source, v.calls) == ("reject", "analysis", "rules", 0)
     assert v.reason.startswith("parts_add_up:") and model.calls == []
+    # the checks are kept for the trace, and are not mistaken for report notes (found in 2.9)
+    assert v.notes == [] and "parts_add_up" in [c.name for c in v.checks if not c.passed]
 
 
 def test_the_model_approves():
@@ -234,3 +236,12 @@ def test_the_prompt_describes_the_tables_the_code_reads():
     r = Review("q", Plan("q", tables=["orders"]), "a = load_table('return_lines')", None)
     assert tables_used(r) == ["return_lines"]
     assert tables_used(Review("q", Plan("q", tables=["orders"]), "x = 1", None)) == ["orders"]
+
+
+def test_a_table_must_name_its_groups_as_the_plan_did():
+    # q05, Dec 27: rename(columns={'index': 'month'}) after reset_index() did nothing
+    df = {"type": "dataframe", "columns": ["invoice_date", "net_revenue"], "rows": [["2011-01", 1.0]]}
+    v = run_review(review(df, answer="net_revenue", group_columns=["month"]), model=ScriptedModel())
+    assert (v.verdict, v.source) == ("reject", "rules") and v.reason.startswith("group_columns_present:")
+    ok = {**df, "columns": ["month", "net_revenue"]}
+    assert all(c.passed for c in review_rules(review(ok, answer="net_revenue", group_columns=["month"])))

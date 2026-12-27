@@ -1,0 +1,9 @@
+# Jaeger for local traces (step 2.9). Start:  docker compose -f observability/docker-compose.yml up -d
+# UI: http://localhost:16686   OTLP over HTTP: localhost:4318   Stop: ... down
+# Traces are kept in memory only: they are gone when the container stops.
+services:
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0   # pinned: the version tested (Dec 27, 2026)
+    ports:
+      - "16686:16686"   # the UI
+      - "4318:4318"     # OTLP over HTTP (what observability/tracing.py sends)

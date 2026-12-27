@@ -6,6 +6,7 @@ not the code's wording (build plan 2.6: prefer checking results over
 pattern-matching code), so the same bug is caught however it was written.
 
   answer_present     the plan's answer key/column is in the result
+  group_columns_present  a table names its groups as the plan did
   top_n_rows         "top 5" gives 5 rows, highest first
   parts_add_up       net = gross - returns on every row (catches "gross
                      reported as net", planted in q01 and q05)
@@ -105,6 +106,20 @@ def answer_present(r: Review) -> str | None:
     return None
 
 
+def group_columns_present(r: Review) -> str | None:
+    """A table must name its groups as the plan did: the Writer and the
+    scorer look them up by name (q05, Dec 27: `month` came back as
+    `invoice_date` because a rename after reset_index() did nothing)."""
+    if r.result is None or r.result.get("type") != "dataframe" or not r.plan.group_columns:
+        return None
+    names = _names(r.result)
+    missing = [c for c in r.plan.group_columns if c not in names]
+    if missing:
+        return (f"the plan groups by {missing}, but the result has no such column (it has {names}): "
+                f"name the group column {missing[0]!r}")
+    return None
+
+
 def top_n_rows(r: Review) -> str | None:
     n, rows = r.plan.top_n, _rows(r.result)
     if not n or r.result is None or r.result.get("type") != "dataframe":
@@ -181,6 +196,7 @@ def filters_respected(r: Review) -> str | None:
 
 CHECKS = [
     Check("answer_present", answer_present),
+    Check("group_columns_present", group_columns_present),
     Check("top_n_rows", top_n_rows),
     Check("parts_add_up", parts_add_up),
     Check("groups_are_real", groups_are_real),
