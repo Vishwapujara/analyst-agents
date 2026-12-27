@@ -6,7 +6,7 @@
     a.plan.source  'rules'           or 'model' when the rules were unsure
     a.stages       [Stage('classify', ...), Stage('retrieve', ...), ...]   the trace
 
-The flow (docs/design.md 0.3; the Writer comes in 2.7):
+The flow (docs/design.md 0.3):
 
   classify ── clearly unanswerable? ──────────────────────────► can't answer (0 model calls)
      │
@@ -24,8 +24,10 @@ The flow (docs/design.md 0.3; the Writer comes in 2.7):
      │       at most 2 send-backs in total, then ────────────► failed
      │       no valid verdict ─────────────────────────────────► failed
      ▼
-   done (with the plan's assumptions, e.g. "December 2011 is partial",
-         and the Reviewer's notes for the report)
+  write: the report template filled by code, the answer sentence from a
+     │     template or the Writer model (numbers checked), saved per run (2.7)
+     ▼
+   done: a.report (Markdown + chart), saved under reports/<run_id>/
 
 Never an unreviewed answer: every way out of the review is approve, failed or
 can't answer.
@@ -35,7 +37,9 @@ infrastructure (Phase 4), and would hide the logic.
 """
 
 import time
+import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Callable
 
 from agents.analyst import AnalystResult, AnalystTask, run_analyst
@@ -43,6 +47,9 @@ from agents.model_layer import complete
 from agents.planner import Plan, make_plan
 from agents.retriever import Retrieval, check_retrieval, retrieve
 from agents.reviewer import Review, Verdict, review
+from agents.writer import Report, ReportInput
+from agents.writer.agent import Writing, write
+from mcp_servers.storage import store
 from mcp_servers.sandbox import runner
 from rules.classifier import Classification, classify
 
@@ -52,7 +59,7 @@ MAX_SEND_BACKS = 2         # NFR-12: in total, to the Analyst and the Planner to
 
 @dataclass
 class Stage:
-    name: str           # classify | retrieve | plan | analyze | review
+    name: str           # classify | retrieve | plan | analyze | review | write
     ms: int
     detail: str         # one line for the trace
 
@@ -70,6 +77,10 @@ class Answer:
     reviews: list[Verdict] = field(default_factory=list)
     send_backs: int = 0
     replaced: list = field(default_factory=list)   # plans and analyses a send-back replaced (still cost tokens)
+    run_id: str = ""
+    report: Report | None = None
+    writing: Writing | None = None
+    saved: store.Saved | None = None
     stages: list[Stage] = field(default_factory=list)
 
     @property
@@ -94,6 +105,8 @@ class Answer:
             elif isinstance(x, AnalystResult):
                 out.append((len(x.attempts), x.input_tokens, x.output_tokens))
         out += [(v.calls, v.input_tokens, v.output_tokens) for v in self.reviews]
+        if self.writing:
+            out.append((self.writing.calls, self.writing.input_tokens, self.writing.output_tokens))
         return out
 
     @property
@@ -113,10 +126,29 @@ def _timed(a: Answer, name: str, started: float, detail: str) -> None:
     a.stages.append(Stage(name, int((time.monotonic() - started) * 1000), detail))
 
 
+def new_run_id() -> str:
+    return f"run-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+
+
+def _write_and_save(a: Answer, model: Callable, profile: str | None, save: Callable | None) -> None:
+    t = time.monotonic()
+    inp = ReportInput(a.question, a.plan, a.analysis.code or "", a.result, notes=a.notes,
+                      run={"run_id": a.run_id, "model_calls": a.model_calls,
+                           "input_tokens": a.input_tokens, "send_backs": a.send_backs})
+    a.report, a.writing = write(inp, model=model, profile=profile, run_id=a.run_id)
+    if save is not None:
+        a.saved = save(a.run_id, a.report.files)
+    _timed(a, "write", t, f"sentence by {a.writing.sentence_by}"
+           + (f", dropped notes {len(a.writing.dropped_notes)}" if a.writing.dropped_notes else "")
+           + (f", saved {a.saved.location}" if a.saved else ""))
+
+
 def answer(question: str, *, model: Callable = complete,
            run_code: Callable = runner.run, profile: str | None = None,
-           run_id: str | None = None) -> Answer:
-    a = Answer(question)
+           run_id: str | None = None, save: Callable | None = store.save_report) -> Answer:
+    """save=None: write the report but don't store it (tests, evals)."""
+    a = Answer(question, run_id=run_id or new_run_id())
+    run_id = a.run_id
 
     t = time.monotonic()
     a.classification = c = classify(question)
@@ -178,6 +210,7 @@ def answer(question: str, *, model: Callable = complete,
         a.reviews.append(v)
         _timed(a, "review", t, f"{v.source}: {v.verdict}" + (f" ({v.cause}): {v.reason}" if v.cause else ""))
         if v.verdict == "approve":
+            _write_and_save(a, model, profile, save)
             return a
         if v.verdict == "failed":
             a.status, a.reason = "failed", f"the Reviewer gave no valid verdict: {v.reason}"

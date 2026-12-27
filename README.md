@@ -147,3 +147,16 @@ The exam (`evals/reviewer_cases.yaml`) has correct analyses, real wrong ones and
 planted bugs, plus held-out cases written after tuning: 23/23 bad analyses
 caught, 1/27 good ones wrongly rejected.
 
+## Writer and reports (Phase 2, step 2.7)
+
+Every approved answer becomes a report (design.md ADR-14): the answer in one or
+two sentences, the result table, a chart, how it was calculated, definitions,
+assumptions and limitations, and the code. Code fills the template and draws
+the chart; the sentence comes from a template, or from a model only when the
+template can't write it. Every number in the text is checked against the
+result: a report never states a number that no code computed. Reports are saved
+by the storage MCP server under `reports/<run_id>/` (not committed).
+
+    uv run python -m evals.writer_check            # reports for the exam's correct answers
+    uv run python -m mcp_servers.storage.server    # the storage tools over MCP
+

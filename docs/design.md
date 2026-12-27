@@ -528,6 +528,25 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - A `dates_used` field in the Analyst's result, checked against the plan's period: considered for the period misses; it changes the Analyst's contract and can't be measured on frozen code, and the whole-days check caught both.
 - **Consequences:** every answered question costs one more model call (~2,000 tokens) unless a rule rejects first. A false reject costs a send-back (one Analyst run), capped at 2. The exam is frozen, so a changed Reviewer is compared on the same inputs (2.11); prompt changes need new held-out cases.
 
+### ADR-14: Reports from a template; the answer sentence from a template first, a model only where it can't; every number checked *(decided Dec 26, 2026, step 2.7)*
+
+- **Context:** an approved answer is a raw result (`{'net_revenue': 7590460.61, ...}`). The design (0.3) wanted a report template filled by code, an LLM for the 1–2 sentence answer only, and a number check (NFR-1: numbers come from code). Before giving the sentence to a model, we asked whether a template could write it.
+- **Decision:**
+  - **The report is filled by code** (`agents/writer/report.py`): the answer, the result table (numbers formatted by their name: £, %, counts, raw IDs), a chart, the plan's steps, the approved definitions used, assumptions and limitations, the code, run details.
+  - **Charts by rules, drawn by our code** from the result, never by the Analyst: a line for months, bars for a ranking of 2+ rows, nothing for a single number. A **cut-short month is drawn hollow and dashed and labelled** "partial month (data ends 9 Dec)": the first version showed December 2011 as a crash.
+  - **The sentence from a template** (`sentence.py`) using what a rule plan knows (metric, filters, grouping, top N). The template returns nothing when it can't write a sentence that reads right (model plans; a share of an unknown segment), and **only then a Writer model** writes it (local qwen 7B: an easy task, and every number is checked).
+  - **The number check** (`number_check.py`): every number in the text must match a result value **at the precision shown** ("£7.59M" matches 7,590,460.61; "£7.58M" doesn't), or a date, the question's own numbers, or the row count. Numbers inside result names ("PACK OF 72 …") are not claims. A failure gets one retry naming the numbers, then a sentence with no numbers.
+  - **The Reviewer's notes are model text too:** only notes about exclusions, partial periods and limitations are kept, and a note with an unsupported number ("~22% of lines") is dropped.
+  - **Storage MCP server** (`mcp_servers/storage/`): a local `reports/<run_id>/` now, S3 in Phase 4 with the same tools. A run writes only under its own folder: run IDs and file names are checked before any path is built (`../`, slashes, hidden files refused), and every name is checked before anything is written.
+- **Measured** (`uv run python -m evals.writer_check`, the 27 correct analyses of the Reviewer's exam): sentences by template **24/27** (0 tokens), model 2, fallback 1; **0 problems** (number check, sections, chart rules); ~2,000 Writer tokens in total. Reading the first template sentences found 12 of 27 that read badly ("2011-11 had the highest…", "Gross sales was", a revenue breakdown after a return rate, "18102" instead of "customer 18102", the partial December called the lowest month); all fixed in the template. The number check flagged our own template once ("and **5** more": a number our code computed but no analysis output has); the wording changed, not the rule.
+- **Found while building:** qwen answered a top-5 question with a numbered list, so "2, 3, 4" failed the number check, and the retry named numbers when the problem was the format; qwen sent the same list again. The reply's **form is now checked before its numbers**, and the retry names the real problem (the same lesson as the Planner's refusals in 2.5). The first pipeline tests wrote 8 real report folders: tests now save to a temporary folder.
+- **Alternatives:**
+  - A Writer LLM on every answer: ~1,000 tokens each, and every number would need the check anyway; the template needed no model for 24 of 27.
+  - The Analyst drawing the chart in the sandbox: more generated code to fail, for a chart code can draw the same way every time.
+  - A looser number check (any number within 1%): "£7.58M" for £7.59M would pass, which is exactly the kind of error a reader can't catch.
+  - HTML reports: styling work before there is a UI; Markdown renders on GitHub and converts later.
+- **Consequences:** most reports cost no Writer tokens; a new metric needs a subject phrase in the template (or it goes to the model). A report never states a number that no code produced, at worst it says "the answer is in the table below".
+
 ### Phase 1 data decisions *(Dec 15, 2026)*
 
 | Decision | Choice | Why | Effect on the gold answers |
@@ -576,6 +595,8 @@ Keep adding to this list all project. A rejected idea with its reason is as usef
 | Sending the whole conversation on every Analyst retry | tokens grow with the square of the calls; replaced by the context budget (2.2) |
 | "income" as a demographics keyword | "What was our income?" means revenue and would have been refused; demographics now needs "household income", "income level" (2.3) |
 | Checking analysis code only by its result | a correct-looking top answer can hide a bug: gross − returns left `NaN` for every customer or country without returns (3,453 of 5,875 customers), and the top 10 happened to all have returns. A rule now rejects blank revenue values; the rest is the Reviewer's job (2.6) |
+| A Writer LLM on every answer | a template wrote 24 of 27 answer sentences with 0 tokens (ADR-14, 2.7) |
+| A number check that allows "close enough" | "£7.58M" for £7.59M would pass; numbers must match at the precision shown (ADR-14) |
 | The Analyst's checks as the only review | caught 3 of 18 bad analyses, 2 by luck; plausible wrong numbers passed (ADR-13, 2.6) |
 | Sending every Reviewer reject back to the Analyst | a wrong plan followed faithfully fails again; plan problems go to the Planner (ADR-13) |
 | Tuning the Reviewer's prompt until the exam scores 100% | it would learn the exam; fixes must be general and are checked on held-out cases (ADR-13) |
