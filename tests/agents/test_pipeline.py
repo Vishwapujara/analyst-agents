@@ -2,11 +2,24 @@
 loop. Scripted model and a fake sandbox: no provider, no data, no keys (runs on CI)."""
 
 import json
+from functools import partial
+
+import pytest
 
 from agents.model_layer import ModelResponse
-from agents.pipeline import answer
+from agents.pipeline import answer as real_answer
+from mcp_servers.storage import store
 from evals.e2e_check import judge
 from mcp_servers.sandbox.runner import SandboxResult
+
+
+@pytest.fixture(autouse=True)
+def answer(tmp_path, monkeypatch):
+    """Every test saves its reports in a temporary folder, never in reports/."""
+    saved = partial(store.save_report, root=tmp_path)
+    globals()["answer"] = partial(real_answer, save=saved)
+    yield
+    globals()["answer"] = real_answer
 
 
 def reply(text: str) -> ModelResponse:
@@ -73,18 +86,22 @@ def test_a_rule_planned_question_calls_only_the_analyst():
     assert a.status == "done" and a.plan.source == "rules" and model.agents == ["analyst", "reviewer"]
     assert a.result["value"]["net_revenue"] == 7590460.61
     assert a.assumptions and "2011-12-09" in a.assumptions[0]          # partial year, for the report
-    assert [s.name for s in a.stages] == ["classify", "retrieve", "plan", "analyze", "review"]
+    assert [s.name for s in a.stages] == ["classify", "retrieve", "plan", "analyze", "review", "write"]
+    assert a.writing.sentence_by == "template" and "£7,590,460.61" in a.report.sentence
+    assert a.saved.files == ["report.md"] and a.saved.run_id == a.run_id
     assert "'United Kingdom'" in "\n".join(a.plan.steps)               # the adapter ran
 
 
 def test_an_unsure_question_goes_to_the_model_planner_then_the_analyst():
     code = "```python\nresult = {'one_order_customers': 1618}\n```"
-    model = ScriptedModel(f"```json\n{json.dumps(PLAN)}\n```", code, APPROVE)
+    model = ScriptedModel(f"```json\n{json.dumps(PLAN)}\n```", code, APPROVE,
+                          "1,618 customers have placed only one order.")
     a = answer("How many customers have placed only one order?", model=model,
                run_code=sandbox(ran({"one_order_customers": 1618})))
     assert a.status == "done" and a.plan.source == "model"
-    assert model.agents == ["planner", "analyst", "reviewer"]
-    assert a.model_calls == 3 and a.input_tokens == 3000
+    assert model.agents == ["planner", "analyst", "reviewer", "writer"]     # no template for a model plan
+    assert a.model_calls == 4 and a.input_tokens == 4000
+    assert a.writing.sentence_by == "model" and a.report.sentence.startswith("1,618")
 
 
 def test_a_planner_refusal_ends_as_cant_answer_without_the_analyst():
@@ -127,7 +144,7 @@ def test_an_analysis_reject_restarts_the_analyst_with_the_reason():
     assert WRONG_YEAR in model.last_user(2)                # the fresh Analyst is told why
     assert len(model.messages[2]) == 2                     # fresh: system + task, no old attempts
     assert a.plan.source == "rules"                        # the plan was kept
-    assert [s.name for s in a.stages][-4:] == ["analyze", "review", "analyze", "review"]
+    assert [s.name for s in a.stages][-5:] == ["analyze", "review", "analyze", "review", "write"]
     assert a.model_calls == 4 and a.input_tokens == 4000 and len(a.replaced) == 1
 
 
@@ -143,14 +160,14 @@ def test_a_failed_reviewer_rule_sends_back_without_a_reviewer_call():
 def test_a_plan_reject_goes_to_the_model_planner_with_the_reason():
     code = "```python\nresult = {'one_order_customers': 1618}\n```"
     model = ScriptedModel(CODE, verdict("reject", "plan", "the question asks for 2011 but the plan is 2010"),
-                          f"```json\n{json.dumps(PLAN)}\n```", code, APPROVE)
+                          f"```json\n{json.dumps(PLAN)}\n```", code, APPROVE, "1,618 customers.")
     a = answer(UK_Q, model=model, run_code=sandbox(ran(UK), ran({"one_order_customers": 1618})))
     assert a.status == "done" and a.send_backs == 1 and a.plan.source == "model"
-    assert model.agents == ["analyst", "reviewer", "planner", "analyst", "reviewer"]
+    assert model.agents == ["analyst", "reviewer", "planner", "analyst", "reviewer", "writer"]
     prompt = model.last_user(2)
     assert "rejected the earlier plan because: the question asks for 2011" in prompt
     assert "United Kingdom" in prompt                      # the rejected plan's steps are shown
-    assert "sent back" in a.stages[-3].detail
+    assert "sent back" in a.stages[-4].detail
 
 
 def test_a_plan_reject_can_end_as_cant_answer():

@@ -67,6 +67,8 @@ agents:
   # to share the blind spots that produced the bug.
   reviewer:  {reasoning_effort: medium, max_tokens: 2000,
               profiles: {local: {provider: groq, model: openai/gpt-oss-120b}}}
+  # The Writer writes 1-2 sentences only where the template can't (step 2.7);
+  # every number it writes is checked against the result.
   writer:    {reasoning_effort: low,    max_tokens: 1000}
 
 # Retries for temporary failures (rate limits, server errors, timeouts).

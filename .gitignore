@@ -23,3 +23,6 @@ __pycache__/
 
 # Model call logs and run outputs
 runs/
+
+# Saved reports (step 2.7): generated, one folder per run
+reports/
