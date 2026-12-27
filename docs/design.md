@@ -493,6 +493,41 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - Rules only, no model at all: the unsure questions (4/26, 13/18 tricky) would run with no plan, at no-plan quality.
 - **Consequences:** most questions cost no planning tokens, and a metric is always computed by the same recipe. New metrics need a recipe (a test checks every metric is an approved definition with known placeholders). Found while building: countries outside the alias list came out lowercase (`'germany'`); "only one order" would have counted all customers; "last year" would have summed all the data; listing all 43 countries in the dictionary put ~150 extra tokens into every Analyst prompt (long value lists are now left out). A new Analyst check sends back a pandas Series put inside a dict answer (q25). Confident plans for data we don't have ("weather") are left for the Reviewer (2.6).
 
+### ADR-13: The Reviewer: result rules first, a different model second, verdicts routed to the cause *(decided Dec 25, 2026, step 2.6)*
+
+- **Context:** the 2.5 end-to-end eval returned plausible but wrong answers as "done" (q20: 182 vs 1,618; q18: 4 vs 4,214). The Analyst's checks catch results that are *impossible* (empty, inf, negative), not ones that are *wrong*. Measured first: a frozen exam of 41 analyses (`evals/reviewer_cases.yaml`): 23 correct answers from the e2e run, 5 real wrong ones, 13 with one bug planted on purpose (wrong year, gross as net, lines counted as orders, an inverted share, "outside the UK" with the UK in it, and two wrong **plans**: "rainy weather", gross asked but net planned). The Analyst's checks caught **3 of 18, 2 of them by luck** (a −1 customer ID "adding up" to a negative total; a bottom country with negative revenue).
+- **Decision:**
+  - **Reviewer rules** (`agents/reviewer/checks.py`) check the **result against the plan**, not the code's wording: net = gross − returns on every row, the plan's country/period filters hold in the result rows, every customer_id and country in the result exists in the data, the answer key is present, a top N has N rows highest first. A failed rule rejects with cause `analysis` and no model call.
+  - **A Reviewer model** (`agents/reviewer/agent.py`, `prompts/reviewer.md`) reads question, plan, code and a result summary (never the raw data) and returns JSON: verdict, cause (`plan` or `analysis`), a specific reason, and **notes** (things the report must mention that don't change the answer). **gpt-oss-120b**, not the Analyst's 7B: the same small model tends to share the blind spots that wrote the bug. Checked like the Planner: valid JSON, a cause and a specific reason for a reject; 1 retry.
+  - **A whole-days check in the Analyst** (before running): a datetime compared with `<= '2011-12-09'` stops at midnight. It catches the bug where it is made, so the Analyst fixes its own code with no send-back.
+  - **Send-back loop** (`agents/pipeline.py`): cause `analysis` → the Analyst restarts **fresh** with the plan and the reason (not its old code, which anchors it on the wrong logic); cause `plan` → the **model** Planner with the rejected plan and the reason (the rule planner would write the same plan again), and it may now refuse; at most **2 send-backs in total**, then failed. No valid verdict → failed. Every way out is approve, failed or can't answer: never an unreviewed answer.
+- **Measured** (`uv run python -m evals.reviewer_check [--model]`):
+
+  | | Analyst checks only | + Reviewer rules | + model, run 1 | + fixes, run 2 |
+  |---|---|---|---|---|
+  | Bad analyses caught | 3/18 (1 earned) | 6/18 | 16/18 | **23/23** |
+  | Routed to the right cause (by the Reviewer) | — | 6/6 | 16/16 | **17/17** |
+  | Good analyses wrongly rejected | 0/23 | 0/23 | 2/23 | **1/27** |
+  | Held-out cases (written after the fixes) | — | — | — | **9/9** |
+  | Model calls / tokens in | 0 | 0 | 35 / 66K | 40 / 81K |
+
+  Run 1's 4 errors led to 3 **general** fixes: the whole-days check (the two misses, q11 and q22, lost 9 December); the `notes` field (g_q16 was rejected for an unreported count of dropped rows: an incomplete report, not a wrong answer); how pandas treats missing values (g_q22 was rejected for a `dropna` that `groupby` already does). Because the prompt was then tuned on the exam, **9 held-out cases were written after the fixes**, with plans from the rule planner and the good ones checked against DuckDB: all 9 right. Run 2's one false reject (g_q09: a merge on stock_code *and* description, which in this data gives the same result) had been approved in run 1: an LLM judge's errors move between runs, so ~1 in 27 is the realistic rate, not 0. The model's notes are noisy (many restate the result); filtering them is the Writer's job (2.7).
+- **End to end, with the Reviewer (Dec 26, 2026):** the 2.5 eval rerun (Planner and Reviewer gpt-oss-120b on Groq, Analyst local qwen 7B):
+
+  | Run | Correct | Refusals / false refusals | Send-backs (ended correct) | Approved but wrong | Model calls | Tokens in | Time |
+  |---|---|---|---|---|---|---|---|
+  | 2.5 run 2 (no Reviewer) | 27/30 | 4/4 / 0 | — | not checked | 37 | 58,538 | 246 s |
+  | **2.6 (Reviewer)** | **28/30** | 4/4 / 1 | 3 (3) | **0** | 68 | 118,100 | 453 s |
+
+  Two of the three send-backs were answers the gold scoring already counted as correct, with code that was **right by luck**: q10 gave products with no returns 0 units instead of their gross units (the top 5 all had returns); q08 did `nunique() - 1` assuming 'Unspecified' exists. The third (q24) named its answer column wrongly (a rule). An eval against gold answers can't see lucky code; the Reviewer can. The two misses were not the Reviewer's: q09, the 7B Analyst found no working code; q15, the model Planner refused "cost the most to buy" as missing cost data (a false refusal; an `average_price` recipe would let the rules plan it). Run 2's misses q12 and q20 were right this time, but the 7B Analyst's misses move between runs, so they are not credited to the Reviewer. The Reviewer doubles the tokens per run (one ~2,500-token call per answered question).
+- **Alternatives:**
+  - Rules only: 6/18; the rest needs reading the code against the question.
+  - The Analyst's own model as the judge: shares the Analyst's blind spots.
+  - The Reviewer redoing the analysis independently: a second Analyst, at about twice the cost.
+  - Always sending a reject back to the Analyst: a wrong plan followed faithfully fails again (the 0.4 failure table).
+  - A `dates_used` field in the Analyst's result, checked against the plan's period: considered for the period misses; it changes the Analyst's contract and can't be measured on frozen code, and the whole-days check caught both.
+- **Consequences:** every answered question costs one more model call (~2,000 tokens) unless a rule rejects first. A false reject costs a send-back (one Analyst run), capped at 2. The exam is frozen, so a changed Reviewer is compared on the same inputs (2.11); prompt changes need new held-out cases.
+
 ### Phase 1 data decisions *(Dec 15, 2026)*
 
 | Decision | Choice | Why | Effect on the gold answers |
@@ -541,6 +576,9 @@ Keep adding to this list all project. A rejected idea with its reason is as usef
 | Sending the whole conversation on every Analyst retry | tokens grow with the square of the calls; replaced by the context budget (2.2) |
 | "income" as a demographics keyword | "What was our income?" means revenue and would have been refused; demographics now needs "household income", "income level" (2.3) |
 | Checking analysis code only by its result | a correct-looking top answer can hide a bug: gross − returns left `NaN` for every customer or country without returns (3,453 of 5,875 customers), and the top 10 happened to all have returns. A rule now rejects blank revenue values; the rest is the Reviewer's job (2.6) |
+| The Analyst's checks as the only review | caught 3 of 18 bad analyses, 2 by luck; plausible wrong numbers passed (ADR-13, 2.6) |
+| Sending every Reviewer reject back to the Analyst | a wrong plan followed faithfully fails again; plan problems go to the Planner (ADR-13) |
+| Tuning the Reviewer's prompt until the exam scores 100% | it would learn the exam; fixes must be general and are checked on held-out cases (ADR-13) |
 | A Planner LLM on every question | ~3,500 tokens each; rule-based plans got 10/10 twice on the questions where hand plans got 9–10/10 (ADR-12, 2.5) |
 | qwen2.5-coder 7B as the Planner | refused answerable questions ("cost the most") and restated questions as steps; gpt-oss-120b got 13/14 tricky phrasings vs 8/14 (ADR-12) |
 | Running the Analyst with no plan | 6/10 twice: it summed gross sales for "revenue" though the rule was in its prompt (ADR-12) |

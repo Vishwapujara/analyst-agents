@@ -49,6 +49,7 @@ WHY = {   # the rule planner's unsure reasons, said so the model can act on them
     "needs_two_years": "a retention question needs two years to compare",
     "group_not_supported": "it asks for a ratio per group",
     "period_outside_data": "its period is outside the data",
+    "sent_back": "a reviewer rejected the earlier plan (below)",
 }
 
 EXAMPLE_QUESTIONS = ["What was total revenue in Germany in 2010?",
@@ -92,7 +93,13 @@ def system_prompt(r: Retrieval) -> str:
                             prompts.rules_text(r.rules), _definitions(), _examples())
 
 
-def user_prompt(question: str, unsure: list[str]) -> str:
+def user_prompt(question: str, unsure: list[str], feedback: str | None = None,
+                rejected: Plan | None = None) -> str:
+    if feedback:   # a send-back from the Reviewer (step 2.6)
+        earlier = "\n".join(f"{i}. {s}" for i, s in enumerate(rejected.steps, 1)) if rejected else "(not shown)"
+        return (f"Question: {question}\n\nThe earlier plan was:\n{earlier}\n\n"
+                f"A reviewer rejected the earlier plan because: {feedback}\n"
+                "Write a new plan that fixes this, or refuse if the question needs data we do not have.")
     why = "; ".join(WHY.get(u, u) for u in unsure)
     return f"Question: {question}\n\nThe rule-based planner could not plan it because: {why}."
 
@@ -193,10 +200,11 @@ def check(d: dict) -> str | None:
 
 def model_plan(question: str, unsure: list[str], r: Retrieval, *,
                model: Callable[..., ModelResponse] = complete, profile: str | None = None,
-               run_id: str | None = None) -> Plan:
+               run_id: str | None = None, feedback: str | None = None,
+               rejected: Plan | None = None) -> Plan:
     p = Plan(question, source="model", unsure=list(unsure))
     messages = [{"role": "system", "content": system_prompt(r)},
-                {"role": "user", "content": user_prompt(question, unsure)}]
+                {"role": "user", "content": user_prompt(question, unsure, feedback, rejected)}]
     for attempt in range(MAX_RETRIES + 1):
         response = model("planner", messages, profile=profile, run_id=run_id,
                          step=f"plan-{attempt + 1}")
@@ -224,8 +232,15 @@ def model_plan(question: str, unsure: list[str], r: Retrieval, *,
 
 def make_plan(question: str, *, retrieval: Retrieval | None = None,
               model: Callable[..., ModelResponse] = complete, profile: str | None = None,
-              run_id: str | None = None) -> Plan:
-    """Rules first; the model only when the rules are unsure (ADR-12)."""
+              run_id: str | None = None, feedback: str | None = None,
+              rejected: Plan | None = None) -> Plan:
+    """Rules first; the model only when the rules are unsure (ADR-12).
+
+    A plan sent back by the Reviewer (`feedback`, 2.6) always goes to the
+    model: the rules would only write the same plan again."""
+    if feedback:
+        return model_plan(question, ["sent_back"], retrieval or retrieve(question), model=model,
+                          profile=profile, run_id=run_id, feedback=feedback, rejected=rejected)
     p = rules_plan(question)
     if not p.unsure:
         return p

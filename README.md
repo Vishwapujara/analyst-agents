@@ -128,5 +128,22 @@ The first end-to-end eval scores all 30 questions against the gold answers:
     uv run python -m evals.e2e_check          # needs Ollama, and GROQ_API_KEY for the Planner
 
 First result: 27/30 (all 4 refusals right, no answerable question refused). The
-misses were the 7B Analyst's code with a correct plan; the Reviewer (2.6) is next.
+misses were the 7B Analyst's code with a correct plan.
+
+## Reviewer (Phase 2, step 2.6)
+
+Every answer is reviewed before anyone sees it (design.md ADR-13). Rules first
+check the result against the plan (net = gross − returns, the plan's filters
+hold, every customer and country is real); then a different, stronger model
+(gpt-oss-120b on Groq) reads question, plan, code and result. A reject names its
+cause: a plan problem goes back to the Planner, an analysis problem to a fresh
+Analyst, at most 2 send-backs in total, then the answer fails instead of being
+shown unchecked.
+
+    uv run python -m evals.reviewer_check           # the exam, rules only (free)
+    uv run python -m evals.reviewer_check --model   # with the Reviewer model (~40 calls)
+
+The exam (`evals/reviewer_cases.yaml`) has correct analyses, real wrong ones and
+planted bugs, plus held-out cases written after tuning: 23/23 bad analyses
+caught, 1/27 good ones wrongly rejected.
 

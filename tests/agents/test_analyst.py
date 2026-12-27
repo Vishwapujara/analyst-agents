@@ -134,8 +134,8 @@ def test_an_invented_column_is_caught_before_running():
     assert first.run is None and first.sandbox_ms == 0          # never ran
     assert first.problem.summary == "unknown column 'Revenue' at line 1 (did you mean 'revenue'?)"
     assert "Columns that exist: sales_lines: line_id, invoice" in model.prompt(1)
-    assert [c.name for c in first.checks] == ["columns_exist"] and not first.checks[0].passed
-    assert [c.name for c in out.attempts[1].checks][:2] == ["columns_exist", "result_is_set"]
+    assert [c.name for c in first.checks] == ["columns_exist", "whole_days"] and not first.checks[0].passed
+    assert [c.name for c in out.attempts[1].checks][:3] == ["columns_exist", "whole_days", "result_is_set"]
 
 
 @needs_data   # runs the real sandbox on the real tables
@@ -397,3 +397,32 @@ def test_replay_of_a_real_analyst_run_on_q01(monkeypatch):
     assert out.status == "ok"
     assert out.result["value"]["net_revenue"] == pytest.approx(GOLD["q01"]["value"], rel=1e-6)
     assert out.input_tokens > 0       # real token counts from the recording
+
+
+# --- whole_days (2.6): a datetime compared with a date stops at midnight ------------
+
+from agents.analyst.checks import whole_days   # noqa: E402
+
+
+@pytest.mark.parametrize("code", [
+    "d = s[(s['invoice_date'] >= '2011-01-01') & (s['invoice_date'] <= '2011-12-09')]",
+    "d = s[s['first_purchase']<='2011-12-09']",
+    "d = s[s['invoice_date'].between('2011-01-01', '2011-12-09')]",
+])
+def test_a_date_with_no_time_as_the_upper_bound_is_caught(code):
+    msg = whole_days(code)
+    assert "'2011-12-09'" in msg and "< '2011-12-10'" in msg
+
+
+@pytest.mark.parametrize("code", [
+    "d = s[(s['invoice_date'] >= '2011-01-01') & (s['invoice_date'] < '2011-12-10')]",
+    "d = s[s['invoice_date'].dt.date <= pd.Timestamp('2011-12-09').date()]",
+    "d = s[s['invoice_date'].dt.year == 2011]",
+    "d = t[t['month'] <= '2011-12']",
+])
+def test_half_open_ranges_and_whole_dates_pass(code):
+    assert whole_days(code) is None
+
+
+def test_the_next_day_crosses_a_month():
+    assert "< '2011-12-01'" in whole_days("x = s[s['invoice_date'] <= '2011-11-30']")

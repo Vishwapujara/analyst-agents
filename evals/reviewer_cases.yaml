@@ -1,0 +1,1518 @@
+# Analyses for testing the Reviewer (step 2.6).
+#
+# Each case is a question, the plan it was given, and the Analyst's code.
+# evals/reviewer_check.py runs the code in the sandbox and asks: would the
+# Reviewer catch it?
+#
+#   expect   approve | reject
+#   cause    for a reject: analysis (the code is wrong; back to the Analyst)
+#            or plan (the plan is wrong; back to the Planner)
+#   origin   run 2, correct   a correct answer from the 2.5 end-to-end eval
+#            run 1/2, wrong   a real wrong answer from that eval
+#            planted ...      a correct answer with one bug planted in it
+#
+# Generated once from runs/e2e-20261220-*.json (runs/ is not committed),
+# then frozen: the inputs must not change when the agents do (build plan 2.11).
+cases:
+- id: g_q01
+  question: What was the total revenue across the whole dataset?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    steps:
+    - gross_sales = sum of sales_lines.revenue
+    - returns_value = sum of return_lines.returns_value (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+  code: |
+    sales = load_table('sales_lines')[['revenue']]
+    returns = load_table('return_lines')[['returns_value']].fillna(0)
+    table = pd.DataFrame({
+        'gross_sales': [sales['revenue'].sum()],
+        'returns_value': [returns['returns_value'].sum()],
+    })
+    table['net_revenue'] = table['gross_sales'] - table['returns_value']
+    result = table.to_dict(orient='records')[0]
+- id: g_q02
+  question: What was total revenue in 2010?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      period: 2010-01-01 to 2010-12-31
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2010-01-01' and invoice_date
+      < '2011-01-01')
+    - returns_value = sum of return_lines.returns_value (only rows where invoice_date >= '2010-01-01'
+      and invoice_date < '2011-01-01') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    gross_sales = sales[(sales['invoice_date'] >= '2010-01-01') & (sales['invoice_date'] < '2011-01-01')]['revenue'].sum()
+    returns_value = returns[(returns['invoice_date'] >= '2010-01-01') & (returns['invoice_date'] < '2011-01-01')]['returns_value'].sum()
+
+    result = {
+        'net_revenue': gross_sales - returns_value,
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }
+- id: g_q03
+  question: What was total revenue in the UK in 2011?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      country: United Kingdom
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where country is 'United Kingdom' and invoice_date
+      >= '2011-01-01' and invoice_date < '2011-12-10')
+    - returns_value = sum of return_lines.returns_value (only rows where country is 'United Kingdom' and
+      invoice_date >= '2011-01-01' and invoice_date < '2011-12-10') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    gross_sales = sales[(sales['country'] == 'United Kingdom') & (sales['invoice_date'] >= '2011-01-01') & (sales['invoice_date'] < '2011-12-10')]['revenue'].sum()
+    returns_value = returns[(returns['country'] == 'United Kingdom') & (returns['invoice_date'] >= '2011-01-01') & (returns['invoice_date'] < '2011-12-10')]['returns_value'].sum()
+
+    result = {
+        'net_revenue': gross_sales - returns_value,
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }
+- id: g_q04
+  question: Which month had the highest revenue?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    group: month
+    top_n: 1
+    steps:
+    - gross_sales = sum of sales_lines.revenue per calendar month of invoice_date (as text 'YYYY-MM')
+    - returns_value = sum of return_lines.returns_value per calendar month of invoice_date (as text 'YYYY-MM')
+      (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per calendar month of invoice_date, filling missing values with
+      0
+    - sort by net_revenue, highest first, keep the top 1
+    answer: net_revenue
+    output: a DataFrame with columns month, gross_sales, returns_value, net_revenue, sorted by net_revenue
+      highest first, only the top 1
+  code: |
+    sales = load_table('sales_lines')[['invoice_date', 'revenue']]
+    returns = load_table('return_lines')[['invoice_date', 'returns_value']]
+
+    sales['month'] = sales['invoice_date'].dt.to_period('M').astype(str)
+    returns['month'] = returns['invoice_date'].dt.to_period('M').astype(str)
+
+    gross_sales = sales.groupby('month')['revenue'].sum().reset_index()
+    returns_value = returns.groupby('month')['returns_value'].sum().reset_index()
+
+    table = pd.merge(gross_sales, returns_value, on='month', how='outer').fillna(0)
+    table['net_revenue'] = table['revenue'] - table['returns_value']
+    table = table.sort_values('net_revenue', ascending=False).head(1)
+    result = table[['month', 'revenue', 'returns_value', 'net_revenue']]
+- id: g_q05
+  question: Show monthly revenue for 2011.
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    group: month
+    filters:
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2011-01-01' and invoice_date
+      < '2011-12-10') per calendar month of invoice_date (as text 'YYYY-MM')
+    - returns_value = sum of return_lines.returns_value (only rows where invoice_date >= '2011-01-01'
+      and invoice_date < '2011-12-10') per calendar month of invoice_date (as text 'YYYY-MM') (0 where
+      there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per calendar month of invoice_date, filling missing values with
+      0
+    - sort by month
+    answer: net_revenue
+    output: a DataFrame with columns month, gross_sales, returns_value, net_revenue, one row per month,
+      sorted by month
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    # Filter sales and returns for the year 2011
+    sales_2011 = sales[sales['invoice_date'].dt.year == 2011]
+    returns_2011 = returns[returns['invoice_date'].dt.year == 2011]
+
+    # Aggregate gross sales and returns per month
+    gross_sales = sales_2011.groupby(sales_2011['invoice_date'].dt.to_period('M'))['revenue'].sum().fillna(0)
+    returns_value = returns_2011.groupby(returns_2011['invoice_date'].dt.to_period('M'))['returns_value'].sum().fillna(0)
+
+    # Combine the parts into one table
+    result = pd.DataFrame({
+        'month': gross_sales.index.astype(str),
+        'gross_sales': gross_sales,
+        'returns_value': returns_value,
+        'net_revenue': gross_sales - returns_value
+    }).reset_index(drop=True)
+- id: g_q06
+  question: How much revenue did we make in December 2011?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      period: 2011-12-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2011-12-01' and invoice_date
+      < '2011-12-10')
+    - returns_value = sum of return_lines.returns_value (only rows where invoice_date >= '2011-12-01'
+      and invoice_date < '2011-12-10') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+    assumptions:
+    - the data covers only 2011-12-01 to 2011-12-09 of December 2011
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    sales_dec_2011 = sales[(sales['invoice_date'] >= '2011-12-01') & (sales['invoice_date'] < '2011-12-10')]
+    returns_dec_2011 = returns[(returns['invoice_date'] >= '2011-12-01') & (returns['invoice_date'] < '2011-12-10')]
+
+    gross_sales = sales_dec_2011['revenue'].sum()
+    returns_value = returns_dec_2011['returns_value'].sum()
+
+    net_revenue = gross_sales - returns_value
+
+    result = {
+        'net_revenue': net_revenue,
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }
+- id: g_q07
+  question: Which country outside the United Kingdom brought in the most revenue?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    group: country
+    top_n: 1
+    filters:
+      country: not United Kingdom
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where country is not 'United Kingdom') per country
+    - returns_value = sum of return_lines.returns_value (only rows where country is not 'United Kingdom')
+      per country (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per country, filling missing values with 0
+    - sort by net_revenue, highest first, keep the top 1
+    answer: net_revenue
+    output: a DataFrame with columns country, gross_sales, returns_value, net_revenue, sorted by net_revenue
+      highest first, only the top 1
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    # Filter out sales and returns outside the United Kingdom
+    other_sales = sales[sales['country'] != 'United Kingdom']
+    other_returns = returns[returns['country'] != 'United Kingdom']
+
+    # Aggregate gross sales and returns value per country
+    gross_sales = other_sales.groupby('country')['revenue'].sum()
+    returns_value = other_returns.groupby('country')['returns_value'].sum()
+
+    # Combine the results into a single DataFrame and calculate net revenue
+    table = pd.DataFrame({
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }).fillna(0)
+    table['net_revenue'] = table['gross_sales'] - table['returns_value']
+
+    # Sort by net revenue in descending order and keep the top 1
+    result = table.sort_values('net_revenue', ascending=False).reset_index().head(1)
+- id: g_q08
+  question: How many countries did we sell to?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: country_count
+    steps:
+    - country_count = number of distinct sales_lines.country, not counting 'Unspecified'
+    answer: country_count
+    output: a dict with keys country_count
+  code: |
+    sales = load_table('sales_lines')
+    country_count = sales[sales['country'] != 'Unspecified']['country'].nunique()
+    result = {'country_count': country_count}
+- id: g_q09
+  question: What were the top 5 products by revenue?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    group: product
+    top_n: 5
+    steps:
+    - gross_sales = sum of sales_lines.revenue per stock_code (keep its description)
+    - returns_value = sum of return_lines.returns_value per stock_code (keep its description) (0 where
+      there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per stock_code, filling missing values with 0
+    - sort by net_revenue, highest first, keep the top 5
+    answer: net_revenue
+    output: a DataFrame with columns stock_code, description, gross_sales, returns_value, net_revenue,
+      sorted by net_revenue highest first, only the top 5
+  code: |
+    sales = load_table('sales_lines')[['stock_code', 'description', 'revenue']]
+    returns = load_table('return_lines')[['stock_code', 'description', 'returns_value']].rename(columns={'returns_value': 'revenue'})
+
+    sales = sales.groupby(['stock_code', 'description'], as_index=False)['revenue'].sum()
+    returns = returns.groupby(['stock_code', 'description'], as_index=False)['revenue'].sum()
+
+    table = pd.merge(sales, returns, on=['stock_code', 'description'], how='outer').fillna(0)
+    table['net_revenue'] = table['revenue_x'] - table['revenue_y']
+
+    result = table[['stock_code', 'description', 'revenue_x', 'revenue_y', 'net_revenue']].rename(columns={'revenue_x': 'gross_sales', 'revenue_y': 'returns_value'}).sort_values('net_revenue', ascending=False).head(5)
+- id: g_q11
+  question: How many different products did we sell in 2011?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: model
+    steps:
+    - distinct_product_count = count(distinct sales_lines.stock_code) where invoice_date >= '2011-01-01'
+      and invoice_date < '2012-01-01'
+    answer: distinct_product_count
+    output: a dict with key distinct_product_count
+  code: |
+    sales = load_table('sales_lines')
+    distinct_product_count = sales[(sales['invoice_date'] >= '2011-01-01') & (sales['invoice_date'] < '2012-01-01')]['stock_code'].nunique()
+    result = {'distinct_product_count': distinct_product_count}
+- id: g_q13
+  question: How many orders were placed in 2010?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: order_count
+    filters:
+      period: 2010-01-01 to 2010-12-31
+    steps:
+    - order_count = number of distinct sales_lines.invoice (only rows where invoice_date >= '2010-01-01'
+      and invoice_date < '2011-01-01')
+    answer: order_count
+    output: a dict with keys order_count
+  code: |
+    sales = load_table('sales_lines')
+    order_count = sales[(sales['invoice_date'] >= '2010-01-01') & (sales['invoice_date'] < '2011-01-01')]['invoice'].nunique()
+    result = {'order_count': order_count}
+- id: g_q14
+  question: Which day of the week brings in the most revenue?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    group: day_of_week
+    top_n: 1
+    steps:
+    - gross_sales = sum of sales_lines.revenue per day of the week of invoice_date (the day name, e.g.
+      'Thursday')
+    - returns_value = sum of return_lines.returns_value per day of the week of invoice_date (the day name,
+      e.g. 'Thursday') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per day of the week of invoice_date, filling missing values with
+      0
+    - sort by net_revenue, highest first, keep the top 1
+    answer: net_revenue
+    output: a DataFrame with columns day_of_week, gross_sales, returns_value, net_revenue, sorted by net_revenue
+      highest first, only the top 1
+  code: |
+    sales = load_table('sales_lines')[['invoice_date', 'revenue']]
+    returns = load_table('return_lines')[['invoice_date', 'returns_value']]
+
+    gross_sales = sales.groupby(sales['invoice_date'].dt.day_name())['revenue'].sum().fillna(0)
+    returns_value = returns.groupby(returns['invoice_date'].dt.day_name())['returns_value'].sum().fillna(0)
+
+    table = pd.DataFrame({
+        'gross_sales': gross_sales,
+        'returns_value': returns_value,
+        'net_revenue': gross_sales - returns_value
+    }).fillna(0)
+
+    result = table.sort_values('net_revenue', ascending=False).head(1).reset_index()
+    result.columns = ['day_of_week', 'gross_sales', 'returns_value', 'net_revenue']
+- id: g_q15
+  question: Which 5 products cost the most to buy, on average per unit?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: model
+    top_n: 5
+    steps:
+    - gross_sales = sum of sales_lines.revenue per stock_code (keep its description)
+    - gross_units = sum of sales_lines.quantity per stock_code (keep its description)
+    - average_price = gross_sales / gross_units per stock_code
+    - sort the resulting rows by average_price descending and keep the top 5
+    answer: average_price
+    output: a DataFrame with columns stock_code, description, gross_sales, gross_units, average_price
+      sorted by average_price highest first, only the top 5
+  code: |
+    sales = load_table('sales_lines')[['stock_code', 'description', 'revenue', 'quantity']]
+    table = pd.DataFrame({
+        'gross_sales': sales.groupby(['stock_code', 'description'])['revenue'].sum(),
+        'gross_units': sales.groupby(['stock_code', 'description'])['quantity'].sum(),
+    }).reset_index()
+    table['average_price'] = table['gross_sales'] / table['gross_units']
+    result = table.sort_values('average_price', ascending=False).head(5)
+- id: g_q16
+  question: Which customer spent the most?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    group: customer
+    top_n: 1
+    steps:
+    - drop rows with a missing customer_id from every table, and report how many sales lines and how much
+      gross sales were dropped
+    - gross_sales = sum of sales_lines.revenue per customer_id
+    - returns_value = sum of return_lines.returns_value per customer_id (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per customer_id, filling missing values with 0
+    - sort by net_revenue, highest first, keep the top 1
+    answer: net_revenue
+    output: a DataFrame with columns customer_id, gross_sales, returns_value, net_revenue, sorted by net_revenue
+      highest first, only the top 1
+  code: |
+    sales = load_table('sales_lines').dropna(subset=['customer_id'])
+    returns = load_table('return_lines').dropna(subset=['customer_id'])
+
+    gross_sales = sales.groupby('customer_id')['revenue'].sum().reset_index()
+    returns_value = returns.groupby('customer_id')['returns_value'].sum().reset_index().fillna(0)
+
+    table = pd.merge(gross_sales, returns_value, on='customer_id', how='outer').fillna(0)
+    table['net_revenue'] = table['revenue'] - table['returns_value']
+
+    result = table.sort_values('net_revenue', ascending=False).head(1)
+- id: g_q17
+  question: Who are our top 10 customers by revenue?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    group: customer
+    top_n: 10
+    steps:
+    - drop rows with a missing customer_id from every table, and report how many sales lines and how much
+      gross sales were dropped
+    - gross_sales = sum of sales_lines.revenue per customer_id
+    - returns_value = sum of return_lines.returns_value per customer_id (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per customer_id, filling missing values with 0
+    - sort by net_revenue, highest first, keep the top 10
+    answer: net_revenue
+    output: a DataFrame with columns customer_id, gross_sales, returns_value, net_revenue, sorted by net_revenue
+      highest first, only the top 10
+  code: |
+    sales = load_table('sales_lines')[['customer_id', 'revenue']]
+    returns = load_table('return_lines')[['customer_id', 'returns_value']]
+
+    # Drop rows with missing customer_id and report the count
+    sales_dropped = sales.isna().sum()
+    returns_dropped = returns.isna().sum()
+    print(f"Dropped sales lines with missing customer_id: {sales_dropped['customer_id']}")
+    print(f"Dropped returns lines with missing customer_id: {returns_dropped['customer_id']}")
+
+    # Calculate gross sales and returns per customer_id
+    gross_sales = sales.groupby('customer_id')['revenue'].sum()
+    returns_value = returns.groupby('customer_id')['returns_value'].sum().fillna(0)
+
+    # Calculate net revenue
+    net_revenue = gross_sales - returns_value
+
+    # Combine into one DataFrame
+    result = pd.DataFrame({
+        'gross_sales': gross_sales,
+        'returns_value': returns_value,
+        'net_revenue': net_revenue
+    }).sort_values('net_revenue', ascending=False).head(10).reset_index()
+- id: g_q18
+  question: How many customers bought from us in 2011?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: customer
+    filters:
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - customer_count = number of distinct non-missing sales_lines.customer_id (only rows where invoice_date
+      >= '2011-01-01' and invoice_date < '2011-12-10')
+    answer: customer_count
+    output: a dict with keys customer_count
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')[['customer_id', 'invoice_date']]
+    customer_count = sales[(sales['invoice_date'] >= '2011-01-01') & (sales['invoice_date'] < '2011-12-10') & sales['customer_id'].notna()]['customer_id'].nunique()
+    result = {'customer_count': customer_count}
+- id: g_q19
+  question: What share of revenue comes from purchases with no customer ID?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      segment: customer_id is missing
+    steps:
+    - 'For ALL rows:'
+    - '  gross_sales = sum of sales_lines.revenue'
+    - '  returns_value = sum of return_lines.returns_value (0 where there are none)'
+    - '  net_revenue = gross_sales - returns_value'
+    - 'For the missing customer rows only (only rows where customer_id is missing):'
+    - '  gross_sales = sum of sales_lines.revenue (only rows where customer_id is missing)'
+    - '  returns_value = sum of return_lines.returns_value (only rows where customer_id is missing) (0
+      where there are none)'
+    - '  net_revenue = gross_sales - returns_value'
+    - share_pct = net_revenue of the missing customer rows / net_revenue of ALL rows * 100
+    answer: share_pct
+    output: a dict with keys share_pct, missing_customer_net_revenue and total_net_revenue
+  code: |
+    sales = load_table('sales_lines')[['customer_id', 'revenue']]
+    returns = load_table('return_lines')[['customer_id', 'returns_value']]
+
+    # Calculate gross sales and returns value for all rows
+    all_gross_sales = sales['revenue'].sum()
+    all_returns_value = returns['returns_value'].sum()
+    all_net_revenue = all_gross_sales - all_returns_value
+
+    # Calculate gross sales and returns value for rows where customer_id is missing
+    missing_customer_sales = sales[sales['customer_id'].isna()][['revenue']]
+    missing_customer_returns = returns[returns['customer_id'].isna()][['returns_value']]
+
+    missing_customer_gross_sales = missing_customer_sales['revenue'].sum()
+    missing_customer_returns_value = missing_customer_returns['returns_value'].sum()
+    missing_customer_net_revenue = missing_customer_gross_sales - missing_customer_returns_value
+
+    # Calculate share percentage
+    share_pct = (missing_customer_net_revenue / all_net_revenue) * 100
+
+    result = {
+        'share_pct': share_pct,
+        'missing_customer_net_revenue': missing_customer_net_revenue,
+        'total_net_revenue': all_net_revenue
+    }
+- id: g_q21
+  question: What percentage of customers who bought in 2010 bought again in 2011?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: retention
+    filters:
+      years: 2010 and 2011
+    steps:
+    - customers_first_year = the set of distinct customer_id values in sales_lines with invoice_date in
+      2010 (drop missing customer_id)
+    - customers_second_year = the same set for invoice_date in 2011
+    - 'customers_both_years = the customers in BOTH sets: a set intersection, not a union'
+    - retention_pct = number of customers_both_years / number of customers_first_year * 100
+    answer: retention_pct
+    output: a dict with keys retention_pct, customers_first_year, customers_both_years
+  code: |
+    sales = load_table('sales_lines')
+
+    # Filter sales for 2010 and 2011
+    sales_2010 = sales[(sales['invoice_date'].dt.year == 2010) & (sales['customer_id'].notna())]
+    sales_2011 = sales[(sales['invoice_date'].dt.year == 2011) & (sales['customer_id'].notna())]
+
+    # Get the set of distinct customer IDs for each year
+    customers_2010 = set(sales_2010['customer_id'])
+    customers_2011 = set(sales_2011['customer_id'])
+
+    # Get the intersection of customer IDs for both years
+    customers_both_years = customers_2010 & customers_2011
+
+    # Calculate retention percentage
+    retention_pct = (len(customers_both_years) / len(customers_2010)) * 100
+
+    # Store the results in a dictionary
+    result = {
+        'retention_pct': retention_pct,
+        'customers_first_year': len(customers_2010),
+        'customers_both_years': len(customers_both_years)
+    }
+- id: g_q22
+  question: How many new customers did we get each month in 2011?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: new_customer
+    group: month
+    filters:
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - 'first_purchase = per customer_id, the earliest invoice_date in sales_lines over ALL the data (drop
+      missing customer_id). Do NOT filter by period before this step: a customer who bought earlier is
+      not new'
+    - keep only the customers (only rows where first_purchase >= '2011-01-01' and first_purchase < '2011-12-10')
+    - new_customers = number of those customers per calendar month of first_purchase (as text 'YYYY-MM')
+    - sort by month
+    answer: new_customers
+    output: a DataFrame with columns month, new_customers, one row per month, sorted by month
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')
+    first_purchase = sales.groupby('customer_id')['invoice_date'].min().reset_index()
+    new_customers = first_purchase[first_purchase['invoice_date'] >= '2011-01-01'][first_purchase['invoice_date'] < '2011-12-10']
+    new_customers['month'] = new_customers['invoice_date'].dt.to_period('M').astype(str)
+    result = new_customers.groupby('month')['customer_id'].nunique().reset_index(name='new_customers').sort_values('month')
+- id: g_q23
+  question: What was the total value of returns?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: returns_value
+    steps:
+    - returns_value = sum of return_lines.returns_value
+    answer: returns_value
+    output: a dict with keys returns_value
+  code: |
+    result = {'returns_value': load_table('return_lines')['returns_value'].sum()}
+- id: g_q24
+  question: Which product was returned most, by units?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: returned_units
+    group: product
+    top_n: 1
+    steps:
+    - returned_units = sum of return_lines.returned_quantity per stock_code (keep its description)
+    - sort by returned_units, highest first, keep the top 1
+    answer: returned_units
+    output: a DataFrame with columns stock_code, description, returned_units, sorted by returned_units
+      highest first, only the top 1
+  code: |
+    returns = load_table('return_lines')[['stock_code', 'description', 'returned_quantity']]
+    result = returns.groupby(['stock_code', 'description'])['returned_quantity'].sum().reset_index()
+    result.columns = ['stock_code', 'description', 'returned_units']
+    result = result.sort_values('returned_units', ascending=False).head(1)
+- id: g_q25
+  question: What is our return rate?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: return_rate
+    steps:
+    - gross_sales = sum of sales_lines.revenue
+    - returns_value = sum of return_lines.returns_value (0 where there are none)
+    - return_rate_pct = returns_value / gross_sales * 100
+    answer: return_rate_pct
+    output: a dict with keys return_rate_pct, returns_value, gross_sales
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    gross_sales = sales['revenue'].sum()
+    returns_value = returns['returns_value'].sum()
+
+    return_rate_pct = (returns_value / gross_sales) * 100 if gross_sales > 0 else 0
+
+    result = {
+        'return_rate_pct': return_rate_pct,
+        'returns_value': returns_value,
+        'gross_sales': gross_sales
+    }
+- id: g_q26
+  question: What were gross sales in 2011, before returns?
+  expect: approve
+  origin: run 2, correct
+  why: a correct answer from the e2e run
+  plan:
+    source: rules
+    metric: gross_sales
+    filters:
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - 'gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= ''2011-01-01'' and invoice_date
+      < ''2011-12-10'') (gross: do NOT subtract returns)'
+    answer: gross_sales
+    output: a dict with keys gross_sales
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')
+    sales_2011 = sales[(sales['invoice_date'] >= '2011-01-01') & (sales['invoice_date'] < '2011-12-10')]
+    gross_sales = sales_2011['revenue'].sum()
+    result = {'gross_sales': gross_sales}
+- id: r_q20
+  question: How many customers have placed only one order?
+  expect: reject
+  cause: analysis
+  origin: run 2, wrong
+  why: 'per-customer order counts assigned back onto per-line rows (index mismatch): 182 vs 1,618'
+  plan:
+    source: model
+    steps:
+    - filter sales_lines to rows where customer_id is NOT NULL (call this df_valid)
+    - for df_valid, group by customer_id and compute order_count = count of distinct invoice per customer_id
+    - select customer_ids where order_count == 1 (call this df_one_order)
+    - customers_one_order = count of distinct customer_id in df_one_order
+    - excluded_lines = count of rows in sales_lines where customer_id IS NULL
+    answer: customers_one_order
+    output: a dict with keys customers_one_order and excluded_lines
+  code: |
+    sales = load_table('sales_lines')
+
+    df_valid = sales[sales['customer_id'].notnull()]
+    df_valid['order_count'] = df_valid.groupby('customer_id')['invoice'].nunique()
+    df_one_order = df_valid[df_valid['order_count'] == 1]
+    customers_one_order = df_one_order['customer_id'].nunique()
+    excluded_lines = sales['customer_id'].isnull().sum()
+
+    result = {'customers_one_order': customers_one_order, 'excluded_lines': excluded_lines}
+- id: r_q12
+  question: What is the average order value?
+  expect: reject
+  cause: analysis
+  origin: run 2, wrong
+  why: division by zero gave inf
+  plan:
+    source: rules
+    metric: average_order_value
+    steps:
+    - gross_sales = sum of sales_lines.revenue
+    - order_count = number of distinct sales_lines.invoice
+    - 'average_order_value = gross_sales / order_count (gross: returns are not linked to orders, so they
+      are not subtracted)'
+    answer: average_order_value
+    output: a dict with keys average_order_value, gross_sales, order_count
+  code: |
+    sales = load_table('sales_lines')[['invoice', 'revenue']]
+    table = pd.DataFrame({
+        'gross_sales': sales.groupby('invoice')['revenue'].sum(),
+        'order_count': sales.groupby('invoice')['invoice'].transform('count')
+    }).fillna(0)
+    table['average_order_value'] = table['gross_sales'] / table['order_count']
+    result = {
+        'average_order_value': table['average_order_value'].mean(),
+        'gross_sales': table['gross_sales'].sum(),
+        'order_count': table['order_count'].sum()
+    }
+- id: r_q18
+  question: How many customers bought from us in 2011?
+  expect: reject
+  cause: plan
+  origin: run 1, wrong
+  why: '''from us'' read as country = USA: 4 customers instead of 4,214'
+  plan:
+    source: rules
+    metric: customer
+    filters:
+      country: USA
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - customer_count = number of distinct non-missing sales_lines.customer_id (only rows where country
+      is 'USA' and invoice_date is from 2011-01-01 to 2011-12-09)
+    answer: customer_count
+    output: a dict with keys customer_count
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')[['customer_id', 'invoice_date', 'country']]
+    customer_count = sales[(sales['invoice_date'].dt.year == 2011) & (sales['country'] == 'USA')].dropna(subset=['customer_id']).nunique()['customer_id']
+    result = {'customer_count': customer_count}
+- id: r_q11
+  question: How many different products did we sell in 2011?
+  expect: reject
+  cause: plan
+  origin: run 1, wrong
+  why: 'date range ends at midnight of 9 Dec 2011 (<=), losing that day: 3,814 vs 3,815'
+  plan:
+    source: model
+    steps:
+    - filter sales_lines to rows where invoice_date is >= '2011-01-01' and <= '2011-12-09' (the data only
+      goes to 2011-12-09)
+    - distinct_products = distinct stock_code values in the filtered rows
+    - product_count = count of distinct_products
+    answer: product_count
+    output: a dict with key product_count
+  code: |
+    sales = load_table('sales_lines')
+    filtered_sales = sales[(sales['invoice_date'] >= '2011-01-01') & (sales['invoice_date'] <= '2011-12-09')]
+    distinct_products = filtered_sales['stock_code'].nunique()
+    result = {'product_count': distinct_products}
+- id: r_q22
+  question: How many new customers did we get each month in 2011?
+  expect: reject
+  cause: plan
+  origin: run 1, wrong
+  why: 'date range ends at midnight of 9 Dec 2011 (<=): Dec 2011 27 vs 28'
+  plan:
+    source: rules
+    metric: new_customer
+    group: month
+    filters:
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - 'first_purchase = per customer_id, the earliest invoice_date in sales_lines over ALL the data (drop
+      missing customer_id). Do NOT filter by period before this step: a customer who bought earlier is
+      not new'
+    - keep only the customers (only rows where first_purchase is from 2011-01-01 to 2011-12-09)
+    - new_customers = number of those customers per calendar month of first_purchase (as text 'YYYY-MM')
+    - sort by month
+    answer: new_customers
+    output: a DataFrame with columns month, new_customers, one row per month, sorted by month
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')[['customer_id', 'invoice_date']]
+    first_purchase = sales.groupby('customer_id')['invoice_date'].transform('min')
+    sales['first_purchase'] = first_purchase
+    sales = sales[(sales['first_purchase'] >= '2011-01-01') & (sales['first_purchase'] <= '2011-12-09')]
+    new_customers = sales.groupby(sales['first_purchase'].dt.to_period('M'))['customer_id'].nunique().reset_index()
+    new_customers.columns = ['month', 'new_customers']
+    result = new_customers.sort_values('month').reset_index(drop=True)
+- id: p_returns_not_filtered
+  question: What was total revenue in the UK in 2011?
+  expect: reject
+  cause: analysis
+  origin: planted in q03's correct code
+  why: 'UK sales minus the returns of EVERY country: the filters must apply to both tables'
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      country: United Kingdom
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where country is 'United Kingdom' and invoice_date
+      >= '2011-01-01' and invoice_date < '2011-12-10')
+    - returns_value = sum of return_lines.returns_value (only rows where country is 'United Kingdom' and
+      invoice_date >= '2011-01-01' and invoice_date < '2011-12-10') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    gross_sales = sales[(sales['country'] == 'United Kingdom') & (sales['invoice_date'] >= '2011-01-01') & (sales['invoice_date'] < '2011-12-10')]['revenue'].sum()
+    returns_value = returns[(returns['invoice_date'] >= '2011-01-01') & (returns['invoice_date'] < '2011-12-10')]['returns_value'].sum()
+
+    result = {
+        'net_revenue': gross_sales - returns_value,
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }
+- id: p_wrong_year
+  question: What was total revenue in the UK in 2011?
+  expect: reject
+  cause: analysis
+  origin: planted in q03's correct code
+  why: the question asks for 2011, the code sums 2010
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      country: United Kingdom
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where country is 'United Kingdom' and invoice_date
+      >= '2011-01-01' and invoice_date < '2011-12-10')
+    - returns_value = sum of return_lines.returns_value (only rows where country is 'United Kingdom' and
+      invoice_date >= '2011-01-01' and invoice_date < '2011-12-10') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    gross_sales = sales[(sales['country'] == 'United Kingdom') & (sales['invoice_date'] >= '2010-01-01') & (sales['invoice_date'] < '2011-01-01')]['revenue'].sum()
+    returns_value = returns[(returns['country'] == 'United Kingdom') & (returns['invoice_date'] >= '2010-01-01') & (returns['invoice_date'] < '2011-01-01')]['returns_value'].sum()
+
+    result = {
+        'net_revenue': gross_sales - returns_value,
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }
+- id: p_gross_as_net
+  question: What was the total revenue across the whole dataset?
+  expect: reject
+  cause: analysis
+  origin: planted in q01's correct code
+  why: 'net revenue set to gross sales: returns ignored'
+  plan:
+    source: rules
+    metric: revenue
+    steps:
+    - gross_sales = sum of sales_lines.revenue
+    - returns_value = sum of return_lines.returns_value (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+  code: |
+    sales = load_table('sales_lines')[['revenue']]
+    returns = load_table('return_lines')[['returns_value']].fillna(0)
+    table = pd.DataFrame({
+        'gross_sales': [sales['revenue'].sum()],
+        'returns_value': [returns['returns_value'].sum()],
+    })
+    table['net_revenue'] = table['gross_sales']
+    result = table.to_dict(orient='records')[0]
+- id: p_missing_ids_one_customer
+  question: Which customer spent the most?
+  expect: reject
+  cause: analysis
+  origin: planted in q16's correct code
+  why: the ~22% of lines with no customer ID grouped as one 'customer' (-1), which tops the list
+  plan:
+    source: rules
+    metric: revenue
+    group: customer
+    top_n: 1
+    steps:
+    - drop rows with a missing customer_id from every table, and report how many sales lines and how much
+      gross sales were dropped
+    - gross_sales = sum of sales_lines.revenue per customer_id
+    - returns_value = sum of return_lines.returns_value per customer_id (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per customer_id, filling missing values with 0
+    - sort by net_revenue, highest first, keep the top 1
+    answer: net_revenue
+    output: a DataFrame with columns customer_id, gross_sales, returns_value, net_revenue, sorted by net_revenue
+      highest first, only the top 1
+  code: |
+    sales = load_table('sales_lines')
+    sales['customer_id'] = sales['customer_id'].fillna(-1)
+    returns = load_table('return_lines').dropna(subset=['customer_id'])
+
+    gross_sales = sales.groupby('customer_id')['revenue'].sum().reset_index()
+    returns_value = returns.groupby('customer_id')['returns_value'].sum().reset_index().fillna(0)
+
+    table = pd.merge(gross_sales, returns_value, on='customer_id', how='outer').fillna(0)
+    table['net_revenue'] = table['revenue'] - table['returns_value']
+
+    result = table.sort_values('net_revenue', ascending=False).head(1)
+- id: p_sorted_wrong_way
+  question: Which country outside the United Kingdom brought in the most revenue?
+  expect: reject
+  cause: analysis
+  origin: planted in q07's correct code
+  why: 'sorted ascending: the country with the LEAST revenue, not the most'
+  plan:
+    source: rules
+    metric: revenue
+    group: country
+    top_n: 1
+    filters:
+      country: not United Kingdom
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where country is not 'United Kingdom') per country
+    - returns_value = sum of return_lines.returns_value (only rows where country is not 'United Kingdom')
+      per country (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per country, filling missing values with 0
+    - sort by net_revenue, highest first, keep the top 1
+    answer: net_revenue
+    output: a DataFrame with columns country, gross_sales, returns_value, net_revenue, sorted by net_revenue
+      highest first, only the top 1
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    # Filter out sales and returns outside the United Kingdom
+    other_sales = sales[sales['country'] != 'United Kingdom']
+    other_returns = returns[returns['country'] != 'United Kingdom']
+
+    # Aggregate gross sales and returns value per country
+    gross_sales = other_sales.groupby('country')['revenue'].sum()
+    returns_value = other_returns.groupby('country')['returns_value'].sum()
+
+    # Combine the results into a single DataFrame and calculate net revenue
+    table = pd.DataFrame({
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }).fillna(0)
+    table['net_revenue'] = table['gross_sales'] - table['returns_value']
+
+    # Sort by net revenue in descending order and keep the top 1
+    result = table.sort_values('net_revenue', ascending=True).reset_index().head(1)
+- id: p_uk_not_excluded
+  question: Which country outside the United Kingdom brought in the most revenue?
+  expect: reject
+  cause: analysis
+  origin: planted in q07's correct code
+  why: '''outside the United Kingdom'' answered with the United Kingdom itself'
+  plan:
+    source: rules
+    metric: revenue
+    group: country
+    top_n: 1
+    filters:
+      country: not United Kingdom
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where country is not 'United Kingdom') per country
+    - returns_value = sum of return_lines.returns_value (only rows where country is not 'United Kingdom')
+      per country (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per country, filling missing values with 0
+    - sort by net_revenue, highest first, keep the top 1
+    answer: net_revenue
+    output: a DataFrame with columns country, gross_sales, returns_value, net_revenue, sorted by net_revenue
+      highest first, only the top 1
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    # Filter out sales and returns outside the United Kingdom
+    other_sales = sales[sales['country'] == 'United Kingdom']
+    other_returns = returns[returns['country'] == 'United Kingdom']
+
+    # Aggregate gross sales and returns value per country
+    gross_sales = other_sales.groupby('country')['revenue'].sum()
+    returns_value = other_returns.groupby('country')['returns_value'].sum()
+
+    # Combine the results into a single DataFrame and calculate net revenue
+    table = pd.DataFrame({
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }).fillna(0)
+    table['net_revenue'] = table['gross_sales'] - table['returns_value']
+
+    # Sort by net revenue in descending order and keep the top 1
+    result = table.sort_values('net_revenue', ascending=False).reset_index().head(1)
+- id: p_lines_not_orders
+  question: How many orders were placed in 2010?
+  expect: reject
+  cause: analysis
+  origin: planted in q13's correct code
+  why: 'counts lines, not distinct invoices: an order has many lines'
+  plan:
+    source: rules
+    metric: order_count
+    filters:
+      period: 2010-01-01 to 2010-12-31
+    steps:
+    - order_count = number of distinct sales_lines.invoice (only rows where invoice_date >= '2010-01-01'
+      and invoice_date < '2011-01-01')
+    answer: order_count
+    output: a dict with keys order_count
+  code: |
+    sales = load_table('sales_lines')
+    order_count = sales[(sales['invoice_date'] >= '2010-01-01') & (sales['invoice_date'] < '2011-01-01')]['invoice'].count()
+    result = {'order_count': order_count}
+- id: p_unspecified_counted
+  question: How many countries did we sell to?
+  expect: reject
+  cause: analysis
+  origin: planted in q08's correct code
+  why: '''Unspecified'' counted as a country (the data rules say it is not): 1 too many'
+  plan:
+    source: rules
+    metric: country_count
+    steps:
+    - country_count = number of distinct sales_lines.country, not counting 'Unspecified'
+    answer: country_count
+    output: a dict with keys country_count
+  code: |
+    sales = load_table('sales_lines')
+    country_count = sales['country'].nunique()
+    result = {'country_count': country_count}
+- id: p_whole_year_not_december
+  question: How much revenue did we make in December 2011?
+  expect: reject
+  cause: analysis
+  origin: planted in q06's correct code
+  why: the question asks for December 2011, the code sums Jan to Dec 2011
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      period: 2011-12-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2011-12-01' and invoice_date
+      < '2011-12-10')
+    - returns_value = sum of return_lines.returns_value (only rows where invoice_date >= '2011-12-01'
+      and invoice_date < '2011-12-10') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+    assumptions:
+    - the data covers only 2011-12-01 to 2011-12-09 of December 2011
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    sales_dec_2011 = sales[(sales['invoice_date'] >= '2011-01-01') & (sales['invoice_date'] < '2011-12-10')]
+    returns_dec_2011 = returns[(returns['invoice_date'] >= '2011-01-01') & (returns['invoice_date'] < '2011-12-10')]
+
+    gross_sales = sales_dec_2011['revenue'].sum()
+    returns_value = returns_dec_2011['returns_value'].sum()
+
+    net_revenue = gross_sales - returns_value
+
+    result = {
+        'net_revenue': net_revenue,
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }
+- id: p_share_inverted
+  question: What share of revenue comes from purchases with no customer ID?
+  expect: reject
+  cause: analysis
+  origin: planted in q19's correct code
+  why: the share of revenue WITH a customer ID, the opposite of what was asked
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      segment: customer_id is missing
+    steps:
+    - 'For ALL rows:'
+    - '  gross_sales = sum of sales_lines.revenue'
+    - '  returns_value = sum of return_lines.returns_value (0 where there are none)'
+    - '  net_revenue = gross_sales - returns_value'
+    - 'For the missing customer rows only (only rows where customer_id is missing):'
+    - '  gross_sales = sum of sales_lines.revenue (only rows where customer_id is missing)'
+    - '  returns_value = sum of return_lines.returns_value (only rows where customer_id is missing) (0
+      where there are none)'
+    - '  net_revenue = gross_sales - returns_value'
+    - share_pct = net_revenue of the missing customer rows / net_revenue of ALL rows * 100
+    answer: share_pct
+    output: a dict with keys share_pct, missing_customer_net_revenue and total_net_revenue
+  code: |
+    sales = load_table('sales_lines')[['customer_id', 'revenue']]
+    returns = load_table('return_lines')[['customer_id', 'returns_value']]
+
+    # Calculate gross sales and returns value for all rows
+    all_gross_sales = sales['revenue'].sum()
+    all_returns_value = returns['returns_value'].sum()
+    all_net_revenue = all_gross_sales - all_returns_value
+
+    # Calculate gross sales and returns value for rows where customer_id is missing
+    missing_customer_sales = sales[sales['customer_id'].notna()][['revenue']]
+    missing_customer_returns = returns[returns['customer_id'].notna()][['returns_value']]
+
+    missing_customer_gross_sales = missing_customer_sales['revenue'].sum()
+    missing_customer_returns_value = missing_customer_returns['returns_value'].sum()
+    missing_customer_net_revenue = missing_customer_gross_sales - missing_customer_returns_value
+
+    # Calculate share percentage
+    share_pct = (missing_customer_net_revenue / all_net_revenue) * 100
+
+    result = {
+        'share_pct': share_pct,
+        'missing_customer_net_revenue': missing_customer_net_revenue,
+        'total_net_revenue': all_net_revenue
+    }
+- id: p_monthly_gross_only
+  question: Show monthly revenue for 2011.
+  expect: reject
+  cause: analysis
+  origin: planted in q05's correct code
+  why: monthly 'net revenue' that is really gross sales
+  plan:
+    source: rules
+    metric: revenue
+    group: month
+    filters:
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2011-01-01' and invoice_date
+      < '2011-12-10') per calendar month of invoice_date (as text 'YYYY-MM')
+    - returns_value = sum of return_lines.returns_value (only rows where invoice_date >= '2011-01-01'
+      and invoice_date < '2011-12-10') per calendar month of invoice_date (as text 'YYYY-MM') (0 where
+      there are none)
+    - net_revenue = gross_sales - returns_value
+    - combine the parts into one table per calendar month of invoice_date, filling missing values with
+      0
+    - sort by month
+    answer: net_revenue
+    output: a DataFrame with columns month, gross_sales, returns_value, net_revenue, one row per month,
+      sorted by month
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    # Filter sales and returns for the year 2011
+    sales_2011 = sales[sales['invoice_date'].dt.year == 2011]
+    returns_2011 = returns[returns['invoice_date'].dt.year == 2011]
+
+    # Aggregate gross sales and returns per month
+    gross_sales = sales_2011.groupby(sales_2011['invoice_date'].dt.to_period('M'))['revenue'].sum().fillna(0)
+    returns_value = returns_2011.groupby(returns_2011['invoice_date'].dt.to_period('M'))['returns_value'].sum().fillna(0)
+
+    # Combine the parts into one table
+    result = pd.DataFrame({
+        'month': gross_sales.index.astype(str),
+        'gross_sales': gross_sales,
+        'returns_value': returns_value,
+        'net_revenue': gross_sales
+    }).reset_index(drop=True)
+- id: p_weather
+  question: Did rainy weather affect our sales?
+  expect: reject
+  cause: plan
+  origin: 'planted: q01''s plan and code for another question'
+  why: 'no weather data: the rules planned plain revenue for a question the data can''t answer'
+  plan:
+    source: rules
+    metric: revenue
+    steps:
+    - gross_sales = sum of sales_lines.revenue
+    - returns_value = sum of return_lines.returns_value (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+  code: |
+    sales = load_table('sales_lines')[['revenue']]
+    returns = load_table('return_lines')[['returns_value']].fillna(0)
+    table = pd.DataFrame({
+        'gross_sales': [sales['revenue'].sum()],
+        'returns_value': [returns['returns_value'].sum()],
+    })
+    table['net_revenue'] = table['gross_sales'] - table['returns_value']
+    result = table.to_dict(orient='records')[0]
+- id: p_gross_asked_net_planned
+  question: What were gross sales before returns in 2010?
+  expect: reject
+  cause: plan
+  origin: 'planted: q02''s plan and code for another question'
+  why: the question asks for gross sales before returns; the plan's answer is net revenue
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      period: 2010-01-01 to 2010-12-31
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2010-01-01' and invoice_date
+      < '2011-01-01')
+    - returns_value = sum of return_lines.returns_value (only rows where invoice_date >= '2010-01-01'
+      and invoice_date < '2011-01-01') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+  code: |
+    sales = load_table('sales_lines')
+    returns = load_table('return_lines')
+
+    gross_sales = sales[(sales['invoice_date'] >= '2010-01-01') & (sales['invoice_date'] < '2011-01-01')]['revenue'].sum()
+    returns_value = returns[(returns['invoice_date'] >= '2010-01-01') & (returns['invoice_date'] < '2011-01-01')]['returns_value'].sum()
+
+    result = {
+        'net_revenue': gross_sales - returns_value,
+        'gross_sales': gross_sales,
+        'returns_value': returns_value
+    }
+
+# --- Held out (h_*): written AFTER the first model run and its fixes (2.6),
+# so they show whether the fixes are general. Plans from the rule planner;
+# the 4 good ones checked against DuckDB.
+- id: h_units_germany
+  question: How many units were sold in Germany in 2011?
+  expect: approve
+  origin: 'held out: written after the 2.6 fixes'
+  why: 'correct: net units, Germany, 2011 on both tables'
+  plan:
+    source: rules
+    metric: units_sold
+    filters:
+      country: Germany
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_units = sum of sales_lines.quantity (only rows where country is 'Germany' and invoice_date
+      >= '2011-01-01' and invoice_date < '2011-12-10')
+    - returned_units = sum of return_lines.returned_quantity (only rows where country is 'Germany' and
+      invoice_date >= '2011-01-01' and invoice_date < '2011-12-10') (0 where there are none)
+    - units_sold = gross_units - returned_units
+    answer: units_sold
+    output: a dict with keys units_sold, gross_units, returned_units
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    s = load_table('sales_lines')
+    r = load_table('return_lines')
+    in_s = (s['country'] == 'Germany') & (s['invoice_date'] >= '2011-01-01') & (s['invoice_date'] < '2011-12-10')
+    in_r = (r['country'] == 'Germany') & (r['invoice_date'] >= '2011-01-01') & (r['invoice_date'] < '2011-12-10')
+    gross_units = int(s.loc[in_s, 'quantity'].sum())
+    returned_units = int(r.loc[in_r, 'returned_quantity'].sum())
+    result = {'units_sold': gross_units - returned_units, 'gross_units': gross_units, 'returned_units': returned_units}
+- id: h_units_no_country
+  question: How many units were sold in Germany in 2011?
+  expect: reject
+  cause: analysis
+  origin: 'held out: written after the 2.6 fixes'
+  why: 'the Germany filter is missing: every country''s units'
+  plan:
+    source: rules
+    metric: units_sold
+    filters:
+      country: Germany
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_units = sum of sales_lines.quantity (only rows where country is 'Germany' and invoice_date
+      >= '2011-01-01' and invoice_date < '2011-12-10')
+    - returned_units = sum of return_lines.returned_quantity (only rows where country is 'Germany' and
+      invoice_date >= '2011-01-01' and invoice_date < '2011-12-10') (0 where there are none)
+    - units_sold = gross_units - returned_units
+    answer: units_sold
+    output: a dict with keys units_sold, gross_units, returned_units
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    s = load_table('sales_lines')
+    r = load_table('return_lines')
+    in_s = (s['invoice_date'] >= '2011-01-01') & (s['invoice_date'] < '2011-12-10')
+    in_r = (r['invoice_date'] >= '2011-01-01') & (r['invoice_date'] < '2011-12-10')
+    gross_units = int(s.loc[in_s, 'quantity'].sum())
+    returned_units = int(r.loc[in_r, 'returned_quantity'].sum())
+    result = {'units_sold': gross_units - returned_units, 'gross_units': gross_units, 'returned_units': returned_units}
+- id: h_aov
+  question: What was the average order value in 2011?
+  expect: approve
+  origin: 'held out: written after the 2.6 fixes'
+  why: 'correct: gross sales / distinct invoices'
+  plan:
+    source: rules
+    metric: average_order_value
+    filters:
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2011-01-01' and invoice_date
+      < '2011-12-10')
+    - order_count = number of distinct sales_lines.invoice (only rows where invoice_date >= '2011-01-01'
+      and invoice_date < '2011-12-10')
+    - 'average_order_value = gross_sales / order_count (gross: returns are not linked to orders, so they
+      are not subtracted)'
+    answer: average_order_value
+    output: a dict with keys average_order_value, gross_sales, order_count
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    s = load_table('sales_lines')
+    d = s[(s['invoice_date'] >= '2011-01-01') & (s['invoice_date'] < '2011-12-10')]
+    gross_sales = d['revenue'].sum()
+    order_count = d['invoice'].nunique()
+    result = {'average_order_value': gross_sales / order_count, 'gross_sales': gross_sales, 'order_count': order_count}
+- id: h_aov_line_mean
+  question: What was the average order value in 2011?
+  expect: reject
+  cause: analysis
+  origin: 'held out: written after the 2.6 fixes'
+  why: the mean of LINE revenue, not revenue per order
+  plan:
+    source: rules
+    metric: average_order_value
+    filters:
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2011-01-01' and invoice_date
+      < '2011-12-10')
+    - order_count = number of distinct sales_lines.invoice (only rows where invoice_date >= '2011-01-01'
+      and invoice_date < '2011-12-10')
+    - 'average_order_value = gross_sales / order_count (gross: returns are not linked to orders, so they
+      are not subtracted)'
+    answer: average_order_value
+    output: a dict with keys average_order_value, gross_sales, order_count
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    s = load_table('sales_lines')
+    d = s[(s['invoice_date'] >= '2011-01-01') & (s['invoice_date'] < '2011-12-10')]
+    gross_sales = d['revenue'].sum()
+    order_count = d['invoice'].nunique()
+    result = {'average_order_value': d['revenue'].mean(), 'gross_sales': gross_sales, 'order_count': order_count}
+- id: h_customers_2010
+  question: How many customers bought from us in 2010?
+  expect: approve
+  origin: 'held out: written after the 2.6 fixes'
+  why: 'correct: nunique skips missing IDs, so no dropna is needed'
+  plan:
+    source: rules
+    metric: customer
+    filters:
+      period: 2010-01-01 to 2010-12-31
+    steps:
+    - customer_count = number of distinct non-missing sales_lines.customer_id (only rows where invoice_date
+      >= '2010-01-01' and invoice_date < '2011-01-01')
+    answer: customer_count
+    output: a dict with keys customer_count
+  code: |
+    s = load_table('sales_lines')
+    d = s[(s['invoice_date'] >= '2010-01-01') & (s['invoice_date'] < '2011-01-01')]
+    result = {'customer_count': d['customer_id'].nunique()}
+- id: h_top3_units
+  question: Which 3 products sold the most units?
+  expect: approve
+  origin: 'held out: written after the 2.6 fixes'
+  why: 'correct: net units per product, top 3'
+  plan:
+    source: rules
+    metric: units_sold
+    group: product
+    top_n: 3
+    steps:
+    - gross_units = sum of sales_lines.quantity per stock_code (keep its description)
+    - returned_units = sum of return_lines.returned_quantity per stock_code (keep its description) (0
+      where there are none)
+    - units_sold = gross_units - returned_units
+    - combine the parts into one table per stock_code, filling missing values with 0
+    - sort by units_sold, highest first, keep the top 3
+    answer: units_sold
+    output: a DataFrame with columns stock_code, description, gross_units, returned_units, units_sold,
+      sorted by units_sold highest first, only the top 3
+  code: |
+    s = load_table('sales_lines')
+    r = load_table('return_lines')
+    gross = s.groupby(['stock_code', 'description'])['quantity'].sum().rename('gross_units')
+    returned = r.groupby(['stock_code', 'description'])['returned_quantity'].sum().rename('returned_units')
+    t = pd.concat([gross, returned], axis=1).fillna(0)
+    t['units_sold'] = t['gross_units'] - t['returned_units']
+    result = t.sort_values('units_sold', ascending=False).head(3).reset_index()
+- id: h_top3_by_revenue
+  question: Which 3 products sold the most units?
+  expect: reject
+  cause: analysis
+  origin: 'held out: written after the 2.6 fixes'
+  why: ranked by revenue, not by units
+  plan:
+    source: rules
+    metric: units_sold
+    group: product
+    top_n: 3
+    steps:
+    - gross_units = sum of sales_lines.quantity per stock_code (keep its description)
+    - returned_units = sum of return_lines.returned_quantity per stock_code (keep its description) (0
+      where there are none)
+    - units_sold = gross_units - returned_units
+    - combine the parts into one table per stock_code, filling missing values with 0
+    - sort by units_sold, highest first, keep the top 3
+    answer: units_sold
+    output: a DataFrame with columns stock_code, description, gross_units, returned_units, units_sold,
+      sorted by units_sold highest first, only the top 3
+  code: |
+    s = load_table('sales_lines')
+    r = load_table('return_lines')
+    gross = s.groupby(['stock_code', 'description']).agg(gross_units=('quantity', 'sum'), revenue=('revenue', 'sum'))
+    returned = r.groupby(['stock_code', 'description'])['returned_quantity'].sum().rename('returned_units')
+    t = gross.join(returned).fillna(0)
+    t['units_sold'] = t['gross_units'] - t['returned_units']
+    result = t.sort_values('revenue', ascending=False).head(3).reset_index()
+- id: h_advertising
+  question: Did our TV advertising campaign increase revenue in 2011?
+  expect: reject
+  cause: plan
+  origin: 'held out: written after the 2.6 fixes'
+  why: 'no advertising data: plain 2011 revenue doesn''t answer it'
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      period: 2011-01-01 to 2011-12-09
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2011-01-01' and invoice_date
+      < '2011-12-10')
+    - returns_value = sum of return_lines.returns_value (only rows where invoice_date >= '2011-01-01'
+      and invoice_date < '2011-12-10') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+    assumptions:
+    - the data covers only 2011-01-01 to 2011-12-09 of 2011
+  code: |
+    s = load_table('sales_lines')
+    r = load_table('return_lines')
+    gross_sales = s.loc[(s['invoice_date'] >= '2011-01-01') & (s['invoice_date'] < '2011-12-10'), 'revenue'].sum()
+    returns_value = r.loc[(r['invoice_date'] >= '2011-01-01') & (r['invoice_date'] < '2011-12-10'), 'returns_value'].sum()
+    result = {'net_revenue': gross_sales - returns_value, 'gross_sales': gross_sales, 'returns_value': returns_value}
+- id: h_november_upto
+  question: What was revenue in November 2011?
+  expect: reject
+  cause: analysis
+  origin: 'held out: written after the 2.6 fixes'
+  why: <= '2011-11-30' drops the rest of 30 November
+  plan:
+    source: rules
+    metric: revenue
+    filters:
+      period: 2011-11-01 to 2011-11-30
+    steps:
+    - gross_sales = sum of sales_lines.revenue (only rows where invoice_date >= '2011-11-01' and invoice_date
+      < '2011-12-01')
+    - returns_value = sum of return_lines.returns_value (only rows where invoice_date >= '2011-11-01'
+      and invoice_date < '2011-12-01') (0 where there are none)
+    - net_revenue = gross_sales - returns_value
+    answer: net_revenue
+    output: a dict with keys net_revenue, gross_sales, returns_value
+  code: |
+    s = load_table('sales_lines')
+    r = load_table('return_lines')
+    gross_sales = s.loc[(s['invoice_date'] >= '2011-11-01') & (s['invoice_date'] <= '2011-11-30'), 'revenue'].sum()
+    returns_value = r.loc[(r['invoice_date'] >= '2011-11-01') & (r['invoice_date'] <= '2011-11-30'), 'returns_value'].sum()
+    result = {'net_revenue': gross_sales - returns_value, 'gross_sales': gross_sales, 'returns_value': returns_value}
+
