@@ -262,7 +262,7 @@ def process(msg: dict, receipt=None) -> str:
             queued_ms = max(0.0, (started - float(item.get("created_at") or started)) * 1000)
             fields["breakdown"] = tracing.breakdown(tracing.collector.pop(a.trace_id), queued_ms)
         if a.report:
-            fields["sentence"] = a.report.sentence
+            fields.update(common.answer_fields(a.report.sentence))
         if a.saved:
             fields["report_key"] = f"reports/{run_id}/report.md"
             fields["report_files"] = a.saved.files
@@ -285,7 +285,7 @@ def cache_answer(run_id: str, question: str, fields: dict) -> None:
     item = {**cache_key(question), "run_id": run_id, "question": question, "created_at": now(),
             "expires_at": now() + common.CACHE_DAYS * 86400, "release": release(),
             "data_version": os.environ.get("DATA_VERSION", "v1"),
-            **{k: fields[k] for k in ("sentence", "report_key", "report_files") if k in fields}}
+            **{k: fields[k] for k in ("answer", "sentence", "report_key", "report_files") if k in fields}}
     common.table().put_item(Item=common.to_dynamo(item))
 
 

@@ -3,7 +3,7 @@
 The run record lives in the runs table (ADR-20) under pk = "RUN#<run_id>":
     status       queued | running | done | cant_answer | failed
     stage        the latest stage (classify, plan, analyze, ...), message: its status line
-    question, created_at, updated_at, reason, sentence, report_key, used
+    question, created_at, updated_at, reason, answer (was `sentence`, 7.7), report_key, used
     schema_version  so a newer release can read older records (step 4.10b)
 Queue messages carry {schema_version, run_id, question}.
 """
@@ -37,6 +37,25 @@ def clients():
             # the sandbox function (Phase 5): a run may take 60 s plus a cold start, so a long read timeout,
             # and no SDK retries: a retried run would run the code twice; the pipeline decides instead
             "lambda": boto3.client("lambda", config=Config(read_timeout=150, retries={"max_attempts": 1}))}
+
+
+# --- 7.7: renaming the run record's `sentence` to `answer`, over three releases -------
+# Old and new versions run side by side during a canary, and a rollback puts an
+# old one back, so every release must work with what the one before and the one
+# after write:
+#   R1 expand    write both; read `answer`, or `sentence` if it's missing
+#   R2 migrate   backfill `answer` into old records (infra/scripts/backfill_answer.py);
+#                read `answer` only
+#   R3 contract  stop writing `sentence`
+WRITE_ANSWER_AS = ("answer", "sentence")      # R1
+
+
+def answer_fields(text: str | None) -> dict:
+    return {name: text for name in WRITE_ANSWER_AS} if text is not None else {}
+
+
+def read_answer(item: dict) -> str | None:
+    return item.get("answer") or item.get("sentence")       # R1: old records only have `sentence`
 
 
 def table():
