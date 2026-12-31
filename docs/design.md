@@ -679,6 +679,47 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - Semantic (embedding) matching: catches rephrasings, but can return a different question's answer; exact keys are safe.
   - ElastiCache: always on, ~$12+/month.
 
+### ADR-24: The code sandbox as its own function in a closed network *(decided Dec 31, 2026, steps 5.2 and 5.4)*
+
+- **Problem:** the Analyst's code (written by a model) ran inside the orchestrator: the function that holds the model keys, can write the run table and reports, and has the internet.
+- **Decision:** a separate **sandbox Lambda**:
+  - **The same image**, with its own handler; the orchestrator calls it with Lambda's IAM-signed `Invoke`.
+  - **In 2 private subnets with no internet route:** no internet gateway, no NAT. Its only way out is an **S3 gateway endpoint**. The endpoint's policy allows reading the data bucket and nothing else, and the security group allows only HTTPS to S3's address list.
+  - **Its role can only read the data and write its logs.** It lost its write to reports, which it never used.
+  - **Inside the function,** the code still runs as a child process with the time, memory and output limits and a clean environment (ADR-11). Two walls.
+- **What leaks if the code is hostile:**
+  - A Lambda's credentials sit in its runtime's environment. Code running as the same user may read them through `/proc` (step 5.4 checks this).
+  - So everything those credentials can do was cut down to: read a public dataset, through the one route that exists.
+  - The model keys are in the orchestrator, which the code never touches.
+- **Cost:**
+  - The gateway endpoint is free. **Interface endpoints (~$7/month each) and a NAT gateway (~$32/month) are avoided on purpose.**
+  - Time: a cold start in a VPC plus loading the tables (step 5.5 measures it). Each run also makes one more network call.
+- **Alternatives:**
+  - **Keep the sandbox in the orchestrator:** keys and the internet within reach of model-written code.
+  - **Fargate:** stronger isolation and a full container, but always-on cost or slow starts, and more to run.
+  - **A separate container runtime (gVisor, Firecracker):** that's what Lambda already is underneath.
+- **Switch:** `SANDBOX_FUNCTION` empty → code runs in the orchestrator as before (local runs and tests).
+
+### ADR-25: MCP servers in the cloud: stateless HTTP behind IAM-only function URLs *(decided Dec 31, 2026, steps 5.1 and 5.3)*
+
+- **Decision:**
+  - **The catalog and storage MCP servers each run as their own Lambda,** with one handler (`services/mcp_http`); `MCP_SERVER` picks which.
+  - **Transport:** MCP Streamable HTTP, **stateless** with **JSON replies**, run on Lambda through Mangum (ASGI). Any container can answer any request, and **one tool call is one HTTP request**: no `initialize` handshake is needed, which was checked against the SDK first.
+  - **Auth:** a Lambda function URL with **auth type AWS_IAM**. Lambda itself rejects unsigned requests, so there's no shared secret to leak or rotate. Only the orchestrator's role may call (`lambda:InvokeFunctionUrl` + `lambda:InvokeFunction`).
+  - **Roles:** catalog: logs only. Storage: `reports/*` only.
+  - **Storage moved to S3** (`store.py` with `REPORTS_BUCKET`), and the orchestrator saves reports *through* the server. Charts travel as base64 in a new `save_report_files` tool.
+  - **Trace context:** each call carries a W3C `traceparent` (and `X-Run-Id`). The sandbox gets it in its payload. Each service logs the trace ID, and the run record stores it.
+  - In the cloud, a tracer provider with **no exporter** creates real IDs until Phase 6 sends spans to X-Ray.
+- **Switches:** `CATALOG_URL` / `STORAGE_URL` / `SANDBOX_FUNCTION` empty → everything runs in-process, as locally and in tests.
+- **Costs:**
+  - Each catalog search is now a network hop. That's ~3 per run (some ms warm, about a second cold).
+  - The servers don't go in the private network: they hold nothing secret, and the sandbox is the only place model-written code runs.
+- **Alternatives:**
+  - **API Gateway in front:** more to configure, and API keys are shared secrets.
+  - **Stateful sessions:** they need sticky routing, which Lambda doesn't do.
+  - **The official MCP client:** 3 requests per tool call.
+  - **Keep calling in-process:** no boundary to show, no independent scaling or permissions.
+
 ### Phase 1 data decisions *(Dec 15, 2026)*
 
 | Decision | Choice | Why | Effect on the gold answers |

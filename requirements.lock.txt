@@ -60,6 +60,8 @@ jsonschema-specifications==2025.9.1
     # via jsonschema
 kiwisolver==1.5.1
     # via matplotlib
+mangum==0.22.0
+    # via analyst-agents
 matplotlib==3.11.2
     # via analyst-agents
 mcp==2.3.0
@@ -168,6 +170,7 @@ truststore==0.10.5 ; sys_platform != 'emscripten'
 typing-extensions==4.16.0
     # via
     #   anyio
+    #   mangum
     #   mcp
     #   mcp-types
     #   openai

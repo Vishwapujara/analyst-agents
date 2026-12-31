@@ -16,6 +16,9 @@ from tests.services.fakes import FakeS3
 def env(ddb, monkeypatch):
     s3, visibility = FakeS3(), []
     monkeypatch.setattr(orch, "clients", lambda: {"s3": s3})
+    from mcp_servers.storage import store
+    monkeypatch.setattr(store, "_s3", lambda: s3)          # reports go to S3 through the store (Phase 5)
+    monkeypatch.delenv("STORAGE_URL", raising=False)
     monkeypatch.setattr(orch, "load_keys", lambda: ["groq"])
     monkeypatch.setattr(orch, "load_data", lambda: None)
     monkeypatch.setattr(orch, "models_used", lambda profile: {"analyst": "groq/x"})

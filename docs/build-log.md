@@ -197,3 +197,48 @@ Each entry: **what we did → what happened → the lesson.**
   - Test hooks must travel the same path as the state they test: the record, not the message.
   - The cache can silently empty a load test.
   - Test tooling counts against your own limits too.
+
+
+## Phase 5: the sandbox in a closed network (5a)
+
+### 1. Built and deployed
+- **Did:**
+  - the network module (2 private subnets, an S3 gateway endpoint, a security group)
+  - the sandbox Lambda module (same image, its own handler)
+  - the orchestrator's remote call (`remote_run_code`); a throttled sandbox counts as a temporary error
+  - the sandbox role cut to read-only
+  - ADR-24
+- **Happened:**
+  - **Phase 4 and Phase 5 overlapped.** The Phase 5 edits touched Phase 4 files while the failure tests were still running. I parked them in the scratchpad until the Phase 4 commit was in. The parked copy was older than the chaos fix, so I reapplied the edits instead of copying the file back (copying would have undone the fix).
+  - **The deploy failed on an apostrophe.** EC2 rejects `'` in security-group rule descriptions ("endpoint's") with `InvalidParameterValue`. The other 10 resources were already created, so the fixed apply added just the rule.
+  - **The first sandbox log lines had `run_id: null`:** the orchestrator didn't pass it. Fixed, so sandbox logs link to their run.
+- **Lesson:** cloud APIs have rules that `terraform validate` can't see (allowed characters, timeouts vs. visibility). Only a real apply finds them.
+
+### 2. Isolation and cold starts (5.4, 5.5)
+- **Did:** `infra/scripts/sandbox_checks.py dev`: probes that run inside the sandbox the way the Analyst's code would.
+- **Happened:**
+  - **Websites:** by name, "Cannot assign requested address"; by IP address, a timeout. There's no way out.
+  - **The code's own process:** no credentials. The runner passes a clean environment.
+  - **`/proc/2/environ` is readable and holds the function's credentials** (predicted in ADR-24). Lambda runs everything as one user, so this can't be closed from inside.
+  - **So the worst case was tested: code that steals them.** It can read the public data. Writing reports or data: AccessDenied. SSM, where the model keys live: no route. STS: no route.
+  - **Cold starts:** 3.2 s cold (init 199 ms, loading the tables 1.5 s) against 0.92 s warm. Most of the warm time is starting a fresh Python process for the code (~0.8 s).
+  - **End to end:** q13 answered correctly (19,627) in 12 s, with the code run in the sandbox (4.9 s).
+- **Lesson:** when a leak can't be closed, make what leaks worthless, then test that by actually stealing it.
+
+### 3. The catalog and storage servers in the cloud (5.1, 5.3)
+- **Did:**
+  - `services/mcp_http`: one handler for both servers, using MCP Streamable HTTP, stateless, with JSON replies, run through Mangum.
+  - Function URLs with AWS_IAM auth.
+  - `mcp_servers/remote.py`: a SigV4-signing client, one HTTP request per tool call.
+  - S3 storage in `store.py`, plus a `save_report_files` tool for charts.
+  - Trace IDs in the cloud (`setup_ids_only`), sent as `traceparent` to every service and saved on the run.
+  - ADR-25.
+- **Happened:**
+  - **Checked before building:** could a stateless server take a `tools/call` with no `initialize` first? Tried locally with the SDK: yes. That's 1 request per call instead of 3.
+  - **The first cloud run failed with a 502** from the catalog, though the auth check just before it had worked. Mangum runs the app's startup on *every* invocation, and the SDK's session manager can start only once per instance. So the first request in a container worked and every later one failed. The unit tests made one request per server and missed it. Fixed with a fresh app per request; a new test makes 3 calls in a row.
+  - **That 502 was treated as a permanent error,** so the run failed at once. A 5xx, a 429 or a timeout from our own servers is now temporary (released and retried); a 403 is still permanent.
+  - **Unsigned requests:** 403 from Lambda itself, before our code runs.
+  - **After the fixes:** a real question (UK net revenue 2011) was done in 43 s with the right answer, £7,590,460.61. Its trace ID `389fc292…` appears in the sandbox's log (1 line), the catalog's (3 searches) and storage's (1 save).
+- **Lesson:**
+  - Test a warm container: the second request is where per-container state breaks.
+  - Every new network hop is a new kind of failure; classify it as temporary or permanent when you add the hop.

@@ -1,5 +1,5 @@
 # The dev environment: calls the shared modules in ../../modules with env = "dev".
-# Modules are added step by step: storage (3.2), runs_table (3.3), iam (3.4).
+# Modules: storage (3.2), runs_table (3.3), iam (3.4), pipeline (4), network, sandbox, mcp_servers (5).
 
 terraform {
   required_version = ">= 1.10"
@@ -58,8 +58,36 @@ module "pipeline" {
   api_role_arn          = module.iam.role_arns["submit"]
   orchestrator_role_arn = module.iam.role_arns["orchestrator"]
   sweeper_role_arn      = module.iam.role_arns["sweeper"]
+  sandbox_function      = module.sandbox.function_name
+  mcp_urls              = module.mcp_servers.urls
   chaos_enabled         = true # the break-it tests (4.11); never in prod
   force_destroy         = true
+}
+
+# Phase 5: the Analyst's code runs in its own function, in a network with no internet
+module "network" {
+  source          = "../../modules/network"
+  env             = local.env
+  region          = local.region
+  data_bucket_arn = module.storage.bucket_arns["data"]
+}
+
+module "sandbox" {
+  source            = "../../modules/sandbox"
+  env               = local.env
+  image_uri         = "${module.pipeline.ecr_repository_url}:${var.image_tag}"
+  role_arn          = module.iam.role_arns["sandbox"]
+  data_bucket       = module.storage.bucket_names["data"]
+  subnet_ids        = module.network.subnet_ids
+  security_group_id = module.network.security_group_id
+}
+
+module "mcp_servers" {
+  source         = "../../modules/mcp_servers"
+  env            = local.env
+  image_uri      = "${module.pipeline.ecr_repository_url}:${var.image_tag}"
+  role_arns      = { catalog = module.iam.role_arns["catalog"], storage = module.iam.role_arns["storage"] }
+  reports_bucket = module.storage.bucket_names["reports"]
 }
 
 module "iam" {
@@ -98,6 +126,14 @@ output "api_key_id" {
 
 output "ecr_repository_url" {
   value = module.pipeline.ecr_repository_url
+}
+
+output "sandbox_function" {
+  value = module.sandbox.function_name
+}
+
+output "mcp_urls" {
+  value = module.mcp_servers.urls
 }
 
 output "dlq_url" {

@@ -82,6 +82,31 @@ def setup(endpoint: str | None = None, exporter=None) -> bool:
     return True
 
 
+_ids_only = False
+
+
+def setup_ids_only() -> None:
+    """Real trace IDs, no exporter (the cloud until Phase 6 adds X-Ray): spans are
+    made and dropped, but every run has a trace ID and it travels to the sandbox and
+    the MCP servers in a `traceparent` header (W3C), so their logs can be joined (5.3)."""
+    global _ids_only
+    from opentelemetry.sdk.trace import TracerProvider
+    if _ids_only or isinstance(trace.get_tracer_provider(), TracerProvider):
+        return
+    from opentelemetry.sdk.resources import Resource
+    trace.set_tracer_provider(TracerProvider(resource=Resource.create(
+        {"service.name": SERVICE, "service.version": release()})))
+    _ids_only = True
+
+
+def carrier() -> dict:
+    """The current trace context as headers ({'traceparent': ...}), for a call to another service."""
+    from opentelemetry import propagate
+    headers: dict = {}
+    propagate.inject(headers)
+    return headers
+
+
 def flush() -> None:
     provider = trace.get_tracer_provider()
     if hasattr(provider, "force_flush"):

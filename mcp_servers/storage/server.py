@@ -32,6 +32,22 @@ def save_report(run_id: str, report_markdown: str) -> store.Saved:
         raise ToolError(str(e)) from e      # the message reaches the caller (2.4)
 
 
+@server.tool(structured_output=True)
+def save_report_files(run_id: str, text_files: dict[str, str],
+                      base64_files: dict[str, str] | None = None) -> store.Saved:
+    """Save all of a run's files at once: Markdown/JSON/CSV as text, charts (PNG) as
+    base64. File names: a plain name ending .md, .png, .json or .csv."""
+    import base64
+    import binascii
+    try:
+        files: dict[str, str | bytes] = dict(text_files)
+        for name, data in (base64_files or {}).items():
+            files[name] = base64.b64decode(data, validate=True)
+        return store.save_report(run_id, files)
+    except (store.StorageError, binascii.Error) as e:
+        raise ToolError(str(e)) from e
+
+
 @server.tool()
 def read_report(run_id: str) -> str:
     """A saved run's report, as Markdown."""
