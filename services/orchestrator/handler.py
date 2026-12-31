@@ -33,6 +33,7 @@ import threading
 import traceback
 from pathlib import Path
 
+from observability import tracing
 from services import common, runs
 from services.common import SCHEMA_VERSION, cache_key, clients, env, now, release
 
@@ -83,18 +84,19 @@ def load_data() -> Path:
 
 
 def save_to_s3(run_id: str, files: dict):
-    """The pipeline's `save`: the report files go to reports/<run_id>/ in the reports bucket."""
-    from mcp_servers.storage.store import Saved, _file, _run_dir
-    _run_dir(run_id, Path("/tmp/reports"))           # same run-ID checks as the local store
-    names = [_file(n) for n in files]
-    types = {"md": "text/markdown; charset=utf-8", "png": "image/png", "json": "application/json",
-             "csv": "text/csv"}
-    for name in names:
-        data = files[name]
-        clients()["s3"].put_object(Bucket=env("REPORTS_BUCKET"), Key=f"reports/{run_id}/{name}",
-                                   Body=data if isinstance(data, bytes) else data.encode("utf-8"),
-                                   ContentType=types[name.rsplit(".", 1)[1]])
-    return Saved(run_id, sorted(names), f"s3://{env('REPORTS_BUCKET')}/reports/{run_id}/")
+    """The pipeline's `save`: the report files go to reports/<run_id>/ in the reports bucket,
+    through the storage MCP server when STORAGE_URL is set (Phase 5), else directly."""
+    if url := os.environ.get("STORAGE_URL"):
+        import base64
+        from mcp_servers.remote import call_tool
+        from mcp_servers.storage.store import Saved
+        text = {n: d for n, d in files.items() if isinstance(d, str)}
+        binary = {n: base64.b64encode(d).decode() for n, d in files.items() if isinstance(d, bytes)}
+        out = call_tool(url, "save_report_files", {"run_id": run_id, "text_files": text,
+                                                   "base64_files": binary}, run_id=run_id)
+        return Saved(**out)
+    from mcp_servers.storage import store
+    return store.save_report(run_id, files)
 
 
 def read_message(body: str) -> dict:
@@ -110,13 +112,35 @@ def read_message(body: str) -> dict:
             "question": str(msg["question"]), "chaos": msg.get("chaos")}
 
 
+def remote_run_code(code: str, run_id: str | None = None):
+    """Run the Analyst's code in the sandbox function (Phase 5): its own Lambda, in a
+    network with no internet, holding no keys. Same contract as runner.run."""
+    from mcp_servers.sandbox.runner import SandboxResult
+    r = common.clients()["lambda"].invoke(FunctionName=common.env("SANDBOX_FUNCTION"),
+                                          Payload=json.dumps({"code": code, "run_id": run_id,
+                                                              "trace": tracing.carrier()}).encode())
+    body = json.loads(r["Payload"].read() or b"{}")
+    if r.get("FunctionError"):
+        # the sandbox function itself failed (out of memory, timed out): the code was too heavy or broke it
+        return SandboxResult("crashed", "sandbox", "", error_type=body.get("errorType", "FunctionError"),
+                             message=str(body.get("errorMessage", ""))[:500], isolation="lambda+vpc")
+    known = set(SandboxResult.__dataclass_fields__)
+    return SandboxResult(**{k: v for k, v in body.items() if k in known})
+
+
 def is_temporary(e: BaseException) -> bool:
     from agents.model_layer.client import ModelError
     if isinstance(e, ModelError):
         return e.retryable           # 429 / 5xx / timeouts, still failing after the model layer's retries
+    import urllib.error
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code == 429 or e.code >= 500     # our MCP servers (Phase 5): busy or broken right now
+    if isinstance(e, (urllib.error.URLError, TimeoutError)):
+        return True
     code = getattr(e, "response", {}).get("Error", {}).get("Code", "")
     return code in {"ThrottlingException", "ProvisionedThroughputExceededException",
-                    "RequestLimitExceeded", "ServiceUnavailable", "InternalServerError"}
+                    "RequestLimitExceeded", "ServiceUnavailable", "InternalServerError",
+                    "TooManyRequestsException"}   # the sandbox function at its concurrency limit
 
 
 def chaos(msg: dict, attempt: int, point: str) -> None:
@@ -199,7 +223,8 @@ def process(msg: dict, receipt=None) -> str:
             keys = load_keys()
             load_data()
             from agents.pipeline import answer
-            a = answer(question, profile=profile, run_id=run_id, save=save_to_s3,
+            remote = {"run_code": lambda code: remote_run_code(code, run_id)} if os.environ.get("SANDBOX_FUNCTION") else {}
+            a = answer(question, profile=profile, run_id=run_id, save=save_to_s3, **remote,
                        checkpoint=common.from_dynamo(item.get("checkpoint")) if item.get("checkpoint") else None,
                        on_checkpoint=keep,
                        on_status=lambda u: fenced(stage=u.stage, message=u.message))
@@ -229,6 +254,8 @@ def process(msg: dict, receipt=None) -> str:
             fields["reason"] = a.reason
         if a.resumed_from:
             fields["resumed_from"] = a.resumed_from
+        if getattr(a, "trace_id", None):
+            fields["trace_id"] = a.trace_id      # also in the sandbox's and MCP servers' logs (5.3)
         if a.report:
             fields["sentence"] = a.report.sentence
         if a.saved:
@@ -255,6 +282,7 @@ def cache_answer(run_id: str, question: str, fields: dict) -> None:
 
 
 def handler(event, context=None) -> dict:
+    tracing.setup_ids_only()
     for record in event.get("Records", []):           # batch size 1: one run per invocation
         def make_visible_in(seconds: int, handle=record.get("receiptHandle")):
             if handle:

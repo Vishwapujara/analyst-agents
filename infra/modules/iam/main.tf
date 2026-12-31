@@ -5,12 +5,14 @@
 #   submit        (the api function) runs table: get, put, update; send to   data, the key
 #                 the queue; read reports/* for links; logs
 #   orchestrator  take runs from the queue; runs table: get, put, update; read data; write reports/*; data writes, deletes, other secrets
-#                 read its own keys; logs
-#   sandbox       read data; write reports/*; logs                          runs table, the key, data writes
+#                 read its own keys; call the sandbox; logs
+#   sandbox       read data; logs; network interfaces       anything else: no writes at all,
+#                 for its private subnets (Phase 5)         no table, queue, keys or reports
 #   sweeper       query the active_leases index; get, update runs; send to   S3, the key
 #                 the queue; logs
 #
-# Only what exists now. Queues (Phase 4) and VPC network access (Phase 5) are added then.
+# Phase 5: the sandbox lost its write to reports/* (it never used it: the orchestrator
+# saves reports), so code that reads the role's credentials can only read public data.
 
 variable "env" {
   type = string
@@ -127,6 +129,18 @@ data "aws_iam_policy_document" "orchestrator" {
     resources = [local.queue_arn]
   }
   statement {
+    sid = "CallMcpServers" # Phase 5: catalog and storage behind IAM-only function URLs
+    # a function URL with AWS_IAM auth needs both actions for the caller
+    actions = ["lambda:InvokeFunctionUrl", "lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${var.region}:${var.account_id}:function:${local.prefix}-catalog",
+    "arn:aws:lambda:${var.region}:${var.account_id}:function:${local.prefix}-storage"]
+  }
+  statement {
+    sid       = "CallSandbox" # Phase 5: the Analyst's code runs in its own function
+    actions   = ["lambda:InvokeFunction"]
+    resources = ["arn:aws:lambda:${var.region}:${var.account_id}:function:${local.prefix}-sandbox"]
+  }
+  statement {
     sid       = "ReadModelKeys"
     actions   = ["ssm:GetParameter"]
     resources = [local.key_arns]
@@ -151,14 +165,51 @@ data "aws_iam_policy_document" "sandbox" {
     resources = [var.data_bucket_arn]
   }
   statement {
-    sid       = "WriteReports"
-    actions   = ["s3:PutObject"]
+    sid       = "Logs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${local.logs}-sandbox:*"]
+  }
+  # What Lambda needs to put the function in the private subnets (the same actions as
+  # AWS's AWSLambdaVPCAccessExecutionRole, without its logs:* on every log group).
+  # These EC2 calls can't be made from inside the sandbox: its network reaches S3 only.
+  statement {
+    sid = "PrivateSubnets"
+    actions = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets",
+    "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"]
+    resources = ["*"] # these actions don't support narrower resources
+  }
+}
+
+# The catalog server (Phase 5): everything it needs is in the image. Logs only.
+data "aws_iam_policy_document" "catalog" {
+  statement {
+    sid       = "Logs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${local.logs}-catalog:*"]
+  }
+}
+
+# The storage server (Phase 5): reports only, under reports/.
+data "aws_iam_policy_document" "storage" {
+  statement {
+    sid       = "Reports"
+    actions   = ["s3:GetObject", "s3:PutObject"]
     resources = ["${var.reports_bucket_arn}/reports/*"]
+  }
+  statement {
+    sid       = "ListReports"
+    actions   = ["s3:ListBucket"]
+    resources = [var.reports_bucket_arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["reports/*"]
+    }
   }
   statement {
     sid       = "Logs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${local.logs}-sandbox:*"]
+    resources = ["${local.logs}-storage:*"]
   }
 }
 
@@ -191,6 +242,8 @@ locals {
     orchestrator = data.aws_iam_policy_document.orchestrator.json
     sandbox      = data.aws_iam_policy_document.sandbox.json
     sweeper      = data.aws_iam_policy_document.sweeper.json
+    catalog      = data.aws_iam_policy_document.catalog.json
+    storage      = data.aws_iam_policy_document.storage.json
   }
 }
 

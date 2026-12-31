@@ -35,6 +35,7 @@ No model, 0 tokens (decided in 2.4, see docs/design.md ADR-11). How:
 Rules off (RULES=off): every table, rule and definition, no selection.
 """
 
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -111,6 +112,18 @@ def definition_tables(name: str) -> list[str]:
     return found
 
 
+def search(query: str, kinds: tuple[str, ...] | None = None, limit: int = 5) -> list:
+    """Search the catalog: in this process, or through the catalog MCP server in
+    the cloud when CATALOG_URL is set (Phase 5, step 5.3). Same results either way."""
+    url = os.environ.get("CATALOG_URL")
+    if not url:
+        return catalog.search(query, kinds=kinds, limit=limit)
+    from mcp_servers.remote import call_tool
+    out = call_tool(url, "search_catalog", {"query": query, "kinds": list(kinds) if kinds else None,
+                                            "limit": limit})
+    return [catalog.Hit(**h) for h in out["hits"]]
+
+
 def unknown_words(question: str) -> list[str]:
     """Content words of the question that the catalog never mentions."""
     vocab = catalog.vocabulary()
@@ -141,7 +154,7 @@ def retrieve(question: str, *, rules_on: bool | None = None) -> Retrieval:
         for table in rules[name].get("tables", []):
             r._add_table(table, f"rule {name} (keyword {kw!r})")
 
-    best = catalog.search(question, kinds=("definition",), limit=DEFINITION_HITS)
+    best = search(question, kinds=("definition",), limit=DEFINITION_HITS)
     for hit in best:
         if hit.score < DEFINITION_RATIO * best[0].score:
             break
@@ -151,7 +164,7 @@ def retrieve(question: str, *, rules_on: bool | None = None) -> Retrieval:
             for table in definition_tables(part):
                 r._add_table(table, f"definition {part}")
 
-    top = catalog.search(question, kinds=TABLE_KINDS, limit=1)
+    top = search(question, kinds=TABLE_KINDS, limit=1)
     if not matched:
         r.unsure.append("no_rule_matched")
     if not r.tables:
@@ -162,7 +175,7 @@ def retrieve(question: str, *, rules_on: bool | None = None) -> Retrieval:
         r.evidence.setdefault("search", []).append(   # trace only, see above
             f"best match {top[0].name} is not in the chosen tables")
 
-    for hit in catalog.search(question, kinds=("column",), limit=COLUMN_HITS):
+    for hit in search(question, kinds=("column",), limit=COLUMN_HITS):
         if hit.table in r.tables:
             r.columns.setdefault(hit.table, []).append(hit.name.split(".", 1)[1])
     r.unknown_words = unknown_words(question)

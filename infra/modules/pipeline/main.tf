@@ -55,6 +55,18 @@ variable "force_destroy" {
   default = false
 }
 
+variable "sandbox_function" {
+  type        = string
+  default     = ""
+  description = "Phase 5: the sandbox function the orchestrator sends code to; empty = run code in the orchestrator"
+}
+
+variable "mcp_urls" {
+  type        = map(string)
+  default     = {}
+  description = "Phase 5: catalog and storage MCP server URLs; empty = in-process calls"
+}
+
 variable "chaos_enabled" {
   type        = bool
   default     = false
@@ -176,6 +188,9 @@ resource "aws_lambda_function" "orchestrator" {
       MPLCONFIGDIR     = "/tmp/mpl"
       QUEUE_URL        = aws_sqs_queue.runs.url # to delay a retried message (4.6b)
       CHAOS_ENABLED    = var.chaos_enabled ? "1" : "0"
+      SANDBOX_FUNCTION = var.sandbox_function
+      CATALOG_URL      = lookup(var.mcp_urls, "catalog", "")
+      STORAGE_URL      = lookup(var.mcp_urls, "storage", "")
     }
   }
   depends_on = [aws_cloudwatch_log_group.fn]

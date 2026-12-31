@@ -31,8 +31,12 @@ def env(name: str) -> str:
 def clients():
     """boto3 clients, made once per Lambda container (boto3 is part of the Lambda runtime)."""
     import boto3
+    from botocore.config import Config
     return {"dynamodb": boto3.resource("dynamodb"), "sqs": boto3.client("sqs"),
-            "s3": boto3.client("s3"), "ssm": boto3.client("ssm")}
+            "s3": boto3.client("s3"), "ssm": boto3.client("ssm"),
+            # the sandbox function (Phase 5): a run may take 60 s plus a cold start, so a long read timeout,
+            # and no SDK retries: a retried run would run the code twice; the pipeline decides instead
+            "lambda": boto3.client("lambda", config=Config(read_timeout=150, retries={"max_attempts": 1}))}
 
 
 def table():

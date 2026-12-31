@@ -48,4 +48,4 @@ def test_the_mcp_tool_passes_the_reason_to_the_caller():
 
 def test_the_server_lists_its_tools():
     tools = asyncio.run(server.server.list_tools())
-    assert {t.name for t in tools} == {"save_report", "read_report", "list_reports"}
+    assert {t.name for t in tools} == {"save_report", "save_report_files", "read_report", "list_reports"}
