@@ -58,9 +58,12 @@ module "pipeline" {
   api_role_arn          = module.iam.role_arns["submit"]
   orchestrator_role_arn = module.iam.role_arns["orchestrator"]
   sweeper_role_arn      = module.iam.role_arns["sweeper"]
+  evaluator_role_arn    = module.iam.role_arns["evaluator"]
+  nightly_eval          = true
   sandbox_function      = module.sandbox.function_name
   mcp_urls              = module.mcp_servers.urls
-  chaos_enabled         = true # the break-it tests (4.11); never in prod
+  spans_log_group       = "/analyst-agents/${local.env}/spans" # module.monitoring creates it (avoids a cycle)
+  chaos_enabled         = true                                 # the break-it tests (4.11); never in prod
   force_destroy         = true
 }
 
@@ -83,11 +86,29 @@ module "sandbox" {
 }
 
 module "mcp_servers" {
-  source         = "../../modules/mcp_servers"
-  env            = local.env
-  image_uri      = "${module.pipeline.ecr_repository_url}:${var.image_tag}"
-  role_arns      = { catalog = module.iam.role_arns["catalog"], storage = module.iam.role_arns["storage"] }
-  reports_bucket = module.storage.bucket_names["reports"]
+  source          = "../../modules/mcp_servers"
+  env             = local.env
+  image_uri       = "${module.pipeline.ecr_repository_url}:${var.image_tag}"
+  role_arns       = { catalog = module.iam.role_arns["catalog"], storage = module.iam.role_arns["storage"] }
+  reports_bucket  = module.storage.bucket_names["reports"]
+  spans_log_group = "/analyst-agents/${local.env}/spans"
+}
+
+# Phase 6: metrics, alarms by email, a dashboard, and the spans' log group
+variable "alert_email" {
+  type        = string
+  sensitive   = true
+  description = "Where alarms go: set in the git-ignored local.auto.tfvars"
+}
+
+module "monitoring" {
+  source      = "../../modules/monitoring"
+  env         = local.env
+  region      = local.region
+  alert_email = var.alert_email
+  queue_name  = element(split(":", module.pipeline.queue_arn), 5)
+  dlq_name    = element(split(":", module.pipeline.dlq_arn), 5)
+  depends_on  = [module.pipeline, module.sandbox, module.mcp_servers]
 }
 
 module "iam" {
@@ -134,6 +155,14 @@ output "sandbox_function" {
 
 output "mcp_urls" {
   value = module.mcp_servers.urls
+}
+
+output "dashboard" {
+  value = module.monitoring.dashboard_name
+}
+
+output "alarm_topic" {
+  value = module.monitoring.topic_arn
 }
 
 output "dlq_url" {

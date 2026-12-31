@@ -82,21 +82,101 @@ def setup(endpoint: str | None = None, exporter=None) -> bool:
     return True
 
 
-_ids_only = False
+_cloud = False
 
 
-def setup_ids_only() -> None:
-    """Real trace IDs, no exporter (the cloud until Phase 6 adds X-Ray): spans are
-    made and dropped, but every run has a trace ID and it travels to the sandbox and
-    the MCP servers in a `traceparent` header (W3C), so their logs can be joined (5.3)."""
-    global _ids_only
+class Collector:
+    """Keeps each trace's finished spans in memory, so the orchestrator can work out
+    where a run's time went (6.3) without reading them back from X-Ray."""
+
+    def __init__(self):
+        self.spans: dict[str, list] = {}
+
+    def on_start(self, span, parent_context=None):
+        pass
+
+    def on_end(self, span):
+        tid = format(span.context.trace_id, "032x")
+        self.spans.setdefault(tid, []).append(
+            (span.name, (span.end_time - span.start_time) / 1e6, dict(span.attributes or {})))
+
+    def pop(self, trace_id: str | None) -> list:
+        return self.spans.pop(trace_id, []) if trace_id else []
+
+    def shutdown(self):
+        pass
+
+    def force_flush(self, timeout_millis=None):
+        return True
+
+
+collector = Collector()
+
+
+class _SigV4:
+    """requests auth: signs each OTLP export for X-Ray (service "xray") with the
+    function's own role. The OpenTelemetry exporter doesn't sign by itself."""
+
+    def __init__(self, region: str):
+        import boto3
+        self.session, self.region = boto3.Session(), region
+
+    def __call__(self, r):
+        from botocore.auth import SigV4Auth
+        from botocore.awsrequest import AWSRequest
+        signed = AWSRequest(method=r.method, url=r.url, data=r.body,
+                            headers={k: v for k, v in r.headers.items()
+                                     if k.lower() in ("content-type", "x-aws-log-group", "x-aws-log-stream")})
+        SigV4Auth(self.session.get_credentials().get_frozen_credentials(), "xray", self.region).add_auth(signed)
+        r.headers.update(dict(signed.headers))
+        return r
+
+
+def setup_cloud() -> None:
+    """Tracing in AWS (Phase 5 IDs, Phase 6 export). Every span goes to the collector
+    (the run's time breakdown); with SPANS_LOG_GROUP set, spans are also exported to
+    X-Ray's OTLP endpoint, which stores them in that CloudWatch log group (6.1).
+    Without it, spans only give the run its trace ID (sent on as `traceparent`)."""
+    global _cloud
     from opentelemetry.sdk.trace import TracerProvider
-    if _ids_only or isinstance(trace.get_tracer_provider(), TracerProvider):
+    if _cloud or isinstance(trace.get_tracer_provider(), TracerProvider):
         return
     from opentelemetry.sdk.resources import Resource
-    trace.set_tracer_provider(TracerProvider(resource=Resource.create(
-        {"service.name": SERVICE, "service.version": release()})))
-    _ids_only = True
+    provider = TracerProvider(resource=Resource.create(
+        {"service.name": SERVICE, "service.version": release(),
+         "deployment.environment": os.environ.get("ENV", "local")}))
+    provider.add_span_processor(collector)
+    if group := os.environ.get("SPANS_LOG_GROUP"):
+        import requests
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
+        region = os.environ.get("AWS_REGION", "us-east-1")
+        session = requests.Session()
+        session.auth = _SigV4(region)
+        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(
+            endpoint=f"https://xray.{region}.amazonaws.com/v1/traces", session=session,
+            headers={"x-aws-log-group": group, "x-aws-log-stream": "spans"})))
+    trace.set_tracer_provider(provider)
+    _cloud = True
+
+
+def breakdown(spans: list, queue_ms: float = 0.0) -> dict:
+    """Where a run's time went (6.3), in ms and as shares of the whole: waiting in
+    the queue, model inference, sandbox startup (round trip minus the code's own
+    time: cold starts, data loading, the network), sandbox work, retrieval (catalog
+    searches), rule checks (classify), and everything else (our own code)."""
+    total = sum(d for name, d, _ in spans if name == "run")
+    model = sum(d for name, d, _ in spans if name.startswith("model "))
+    sandbox = sum(d for name, d, _ in spans if name == "sandbox run")
+    work = sum(float(a.get("code_ms") or 0) for name, _, a in spans if name == "sandbox run")
+    parts = {"queue": queue_ms, "model": model, "sandbox_startup": max(0.0, sandbox - work),
+             "sandbox_work": work,
+             "retrieval": sum(d for name, d, _ in spans if name == "retrieve"),
+             "rule_checks": sum(d for name, d, _ in spans if name == "classify")}
+    parts["other"] = max(0.0, total - sum(v for k, v in parts.items() if k != "queue"))
+    whole = sum(parts.values()) or 1.0
+    return {"ms": {k: round(v) for k, v in parts.items()},
+            "share": {k: round(100 * v / whole, 1) for k, v in parts.items()}}
 
 
 def carrier() -> dict:
@@ -186,7 +266,8 @@ def traced_code(run_code: Callable) -> Callable:
         with tracer.start_as_current_span("sandbox run") as span:
             set_attrs(span, code_lines=code.count("\n") + 1)
             r = run_code(code, *args, **kwargs)
-            set_attrs(span, status=getattr(r, "status", None), error=getattr(r, "error_type", None))
+            set_attrs(span, status=getattr(r, "status", None), error=getattr(r, "error_type", None),
+                      code_ms=getattr(r, "duration_ms", None))   # the code's own time (6.3)
             if getattr(r, "status", "ok") != "ok":
                 span.set_status(Status(StatusCode.ERROR, str(getattr(r, "error", ""))[:200]))
             return r

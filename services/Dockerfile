@@ -14,6 +14,7 @@ COPY prompts ${LAMBDA_TASK_ROOT}/prompts
 COPY mcp_servers ${LAMBDA_TASK_ROOT}/mcp_servers
 COPY observability ${LAMBDA_TASK_ROOT}/observability
 COPY services ${LAMBDA_TASK_ROOT}/services
+COPY evals ${LAMBDA_TASK_ROOT}/evals
 COPY data/__init__.py data/paths.py data/dictionary.py data/dictionary.yaml ${LAMBDA_TASK_ROOT}/data/
 
 ARG RELEASE=unknown

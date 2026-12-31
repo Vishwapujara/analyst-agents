@@ -177,12 +177,12 @@ Items marked **[NEW]** were added for the rules layer.
 
 | Step | What you do |
 |---|---|
-| 6.1 | Send OpenTelemetry traces from every Lambda to **X-Ray/CloudWatch** |
-| 6.2 | **Structured logs** with the run ID and step ID on every line |
-| 6.3 | **The working-vs-waiting breakdown:** after each run, calculate the shares (queue, model inference, sandbox startup, sandbox work, retrieval, **[NEW]** rule checks) and save them with the run |
-| 6.4 | **A few key metrics:** success rate, p95 time, cost per run, throttles, **[NEW]** early exits and rule-check failures by check. Kept to a small number to stay within the free allowance |
-| 6.5 | **A dashboard + alarms** (failed runs, anything in the dead-letter queue, rising cost) → an email |
-| 6.6 | **A nightly evaluation** with EventBridge Scheduler, tracking accuracy over time |
+| 6.1 | Send OpenTelemetry traces from every Lambda to **X-Ray/CloudWatch** *Dec 31: OTLP to X-Ray, SigV4-signed, stored in `/analyst-agents/<env>/spans`, from the orchestrator, catalog, storage and evaluator (the closed-network sandbox logs the trace ID). One run = 18 spans, including the servers' own. ADR-26. **Done.*** |
+| 6.2 | **Structured logs** with the run ID and step ID on every line *Dec 31: every orchestrator, sandbox and MCP-server line is JSON with `run_id`; the `finished` line adds `trace_id`, `model_retries` and the breakdown. **Done.*** |
+| 6.3 | **The working-vs-waiting breakdown:** after each run, calculate the shares (queue, model inference, sandbox startup, sandbox work, retrieval, **[NEW]** rule checks) and save them with the run *Dec 31: from the run's own spans (a collector span processor), saved on the record and the `finished` line. First real run: sandbox work 53% (a cold container's first `import pandas`, ~19 s), queue 10.5%, retrieval 9.6%, model 5%. **Done.*** |
+| 6.4 | **A few key metrics:** success rate, p95 time, cost per run, throttles, **[NEW]** early exits and rule-check failures by check. Kept to a small number to stay within the free allowance *Dec 31: 10 metrics from log lines (exactly the free 10): runs done/can't answer/failed, early exits, requeues, poison messages, sandbox cold starts, model retries, tokens, nightly accuracy. **Done.*** |
+| 6.5 | **A dashboard + alarms** (failed runs, anything in the dead-letter queue, rising cost) → an email *Dec 31: 6 alarms by email (SNS, confirmed) + one dashboard; cost = tokens per hour. A test alarm was sent and delivered to the topic. **Done.*** |
+| 6.6 | **A nightly evaluation** with EventBridge Scheduler, tracking accuracy over time *Dec 31: the evaluator function at 07:00 UTC asks the 5 smoke questions through the cloud path; first run 5/5 (after fixing the gold-answer bug); accuracy is the `EvalAccuracy` metric, alarm below 0.8. **Done.*** |
 
 **Done when:** one trace shows a run's full breakdown, and you've received a test alarm by email.
 **Concepts:** observability, service level objectives, alerting, measuring quality.

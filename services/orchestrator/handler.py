@@ -30,6 +30,7 @@ import json
 import os
 import random
 import threading
+import time
 import traceback
 from pathlib import Path
 
@@ -204,6 +205,7 @@ def process(msg: dict, receipt=None) -> str:
     except runs.NotClaimed as e:
         log("skipped", why=e.why)    # a duplicate, a run another worker holds, or no attempts left
         return f"skipped:{e.why}"
+    started = time.time()
     log("claimed", attempt=attempt, resume=(item.get("checkpoint") or {}).get("name"))
     msg = msg | {"chaos": msg.get("chaos") or item.get("chaos")}
     chaos(msg, attempt, "start")
@@ -256,6 +258,9 @@ def process(msg: dict, receipt=None) -> str:
             fields["resumed_from"] = a.resumed_from
         if getattr(a, "trace_id", None):
             fields["trace_id"] = a.trace_id      # also in the sandbox's and MCP servers' logs (5.3)
+            # where the time went (6.3): from this run's own spans, plus its wait in the queue
+            queued_ms = max(0.0, (started - float(item.get("created_at") or started)) * 1000)
+            fields["breakdown"] = tracing.breakdown(tracing.collector.pop(a.trace_id), queued_ms)
         if a.report:
             fields["sentence"] = a.report.sentence
         if a.saved:
@@ -268,7 +273,10 @@ def process(msg: dict, receipt=None) -> str:
             return "lost_lease"
         if a.status == "done" and a.saved:
             cache_answer(run_id, question, fields)
-        log("finished", status=a.status, attempt=attempt, used=a.used, resumed_from=a.resumed_from)
+        log("finished", status=a.status, attempt=attempt, used=a.used, resumed_from=a.resumed_from,
+            model_retries=fields["model_retries"], trace_id=fields.get("trace_id"),
+            breakdown=fields.get("breakdown"))      # one line per run: the metrics come from it (6.4)
+        tracing.flush()                              # Lambda freezes after returning: send the spans now
         return a.status
 
 
@@ -282,7 +290,7 @@ def cache_answer(run_id: str, question: str, fields: dict) -> None:
 
 
 def handler(event, context=None) -> dict:
-    tracing.setup_ids_only()
+    tracing.setup_cloud()
     for record in event.get("Records", []):           # batch size 1: one run per invocation
         def make_visible_in(seconds: int, handle=record.get("receiptHandle")):
             if handle:

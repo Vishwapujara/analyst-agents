@@ -50,7 +50,7 @@ def traced(app, name: str):
 
 @cache
 def _loaded():
-    tracing.setup_ids_only()
+    tracing.setup_cloud()
     return _server()
 
 
@@ -69,4 +69,7 @@ def _handler():
 
 
 def handler(event, context):
-    return _handler()(event, context)
+    try:
+        return _handler()(event, context)
+    finally:
+        tracing.flush()          # Lambda freezes after returning: send this request's span now

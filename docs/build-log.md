@@ -242,3 +242,28 @@ Each entry: **what we did → what happened → the lesson.**
 - **Lesson:**
   - Test a warm container: the second request is where per-container state breaks.
   - Every new network hop is a new kind of failure; classify it as temporary or permanent when you add the hop.
+
+## Phase 6: monitoring
+
+### 1. Traces, the time breakdown, metrics, alarms
+- **Did:**
+  - **6.1:** spans exported to X-Ray's OTLP endpoint, SigV4-signed by a small `requests` auth (the exporter doesn't sign), into our own log group (`x-aws-log-group`), so no account-wide Transaction Search is needed.
+  - **6.3:** a span collector that turns each run's spans into a time breakdown, saved on the record.
+  - **6.4:** 10 metrics from log lines, the free limit.
+  - **6.5:** 6 alarms by email and a dashboard.
+  - **6.6:** a nightly evaluator.
+  - ADR-26.
+- **Happened:**
+  - **Checked the docs first,** because they disagree: older pages say the OTLP endpoint needs Transaction Search, the newer history says not when spans go to your own log group.
+  - **The evaluator deploy failed silently.** My output filter matched lines starting "Error", but Terraform prints them as "│ Error". The real error: `count` used a role ARN that's unknown until apply. Replaced with an on/off variable.
+  - **Checks:**
+    - q13 answered correctly, its breakdown saved on the record.
+    - **18 spans** in AWS for one run, including `mcp catalog` / `mcp storage` from the servers themselves, under the run's trace.
+    - The test alarm's email notification went out ("Successfully executed action").
+  - **The breakdown found a real cost straight away.** Sandbox work was 19 s (53%) of a 36 s run. The sandbox container was cold after the deploy, and the code's first `import pandas` took ~19 s: Lambda loads an image's files lazily. Step 5.5 measured 1.1 s cold only because its test code (`result = 1`) imports nothing. Warm, the same work takes ~0.8 s. Noted for Phase 8: import pandas during the container's start-up, or keep one warm.
+  - **The first nightly evaluation scored 1/5,** with 4 "can't score: 'value'" errors. These weren't wrong answers: the same questions were right through the pipeline. The evaluator passed the *whole* gold file to the judge instead of that question's entry. Its unit test had replaced the judge with a fake, so it never saw the real argument. A new test checks the judge receives that question's gold answer.
+  - **Metrics:** RunsDone, SandboxColdStarts and Tokens had data within minutes. CloudWatch lists a new metric only after its first data point.
+- **Lesson:**
+  - Measure with real work. A synthetic cold-start test can miss the expensive part.
+  - A fake in a test hides the contract it replaces: assert what the fake was *called with*.
+  - Never filter deploy output for success. Check the exit code, or look for the resource.

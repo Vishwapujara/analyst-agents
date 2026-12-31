@@ -9,6 +9,6 @@ runs
 reports
 infra
 tests
-evals
+evals/baseline
 **/__pycache__
 *.tfstate*
