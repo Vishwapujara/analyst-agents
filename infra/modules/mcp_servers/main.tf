@@ -20,6 +20,11 @@ variable "role_arns" {
   description = "catalog and storage: each server's own role"
 }
 
+variable "spans_log_group" {
+  type    = string
+  default = ""
+}
+
 variable "reports_bucket" {
   type = string
 }
@@ -51,7 +56,8 @@ resource "aws_lambda_function" "this" {
     command = ["services.mcp_http.handler.handler"]
   }
   environment {
-    variables = merge({ ENV = var.env, MCP_SERVER = each.key, MPLCONFIGDIR = "/tmp/mpl" }, each.value.env)
+    variables = merge({ ENV = var.env, MCP_SERVER = each.key, MPLCONFIGDIR = "/tmp/mpl",
+    SPANS_LOG_GROUP = var.spans_log_group }, each.value.env)
   }
   depends_on = [aws_cloudwatch_log_group.this]
 }

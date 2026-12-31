@@ -44,6 +44,22 @@ locals {
   queue_arn = "arn:aws:sqs:${var.region}:${var.account_id}:analyst-agents-${var.env}-runs"
   # Each Lambda writes logs only to its own log group
   logs = "arn:aws:logs:${var.region}:${var.account_id}:log-group:/aws/lambda/${local.prefix}"
+  # Phase 6: spans go to X-Ray's OTLP endpoint, which stores them in this log group
+  spans_log = "arn:aws:logs:${var.region}:${var.account_id}:log-group:/analyst-agents/${var.env}/spans:*"
+}
+
+# Phase 6: what a function needs to send its spans (6.1)
+data "aws_iam_policy_document" "spans" {
+  statement {
+    sid       = "SendSpans"
+    actions   = ["xray:PutTraceSegments"]
+    resources = ["*"] # X-Ray has no narrower resource for this action
+  }
+  statement {
+    sid       = "SpansLogGroup"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = [local.spans_log]
+  }
 }
 
 # --- The model API keys --------------------------------------------------------
@@ -213,6 +229,54 @@ data "aws_iam_policy_document" "storage" {
   }
 }
 
+# Each traced function: its own permissions + sending spans
+data "aws_iam_policy_document" "orchestrator_all" {
+  source_policy_documents = [data.aws_iam_policy_document.orchestrator.json, data.aws_iam_policy_document.spans.json]
+}
+
+data "aws_iam_policy_document" "catalog_all" {
+  source_policy_documents = [data.aws_iam_policy_document.catalog.json, data.aws_iam_policy_document.spans.json]
+}
+
+data "aws_iam_policy_document" "storage_all" {
+  source_policy_documents = [data.aws_iam_policy_document.storage.json, data.aws_iam_policy_document.spans.json]
+}
+
+# The nightly evaluator (6.6): answers questions like the orchestrator, but has no
+# queue, no runs table and saves no reports.
+data "aws_iam_policy_document" "evaluator" {
+  statement {
+    sid       = "ReadData"
+    actions   = ["s3:GetObject"]
+    resources = ["${var.data_bucket_arn}/*"]
+  }
+  statement {
+    sid       = "ListData"
+    actions   = ["s3:ListBucket"]
+    resources = [var.data_bucket_arn]
+  }
+  statement {
+    sid       = "ReadModelKeys"
+    actions   = ["ssm:GetParameter"]
+    resources = [local.key_arns]
+  }
+  statement {
+    sid     = "CallSandboxAndCatalog"
+    actions = ["lambda:InvokeFunction", "lambda:InvokeFunctionUrl"]
+    resources = ["arn:aws:lambda:${var.region}:${var.account_id}:function:${local.prefix}-sandbox",
+    "arn:aws:lambda:${var.region}:${var.account_id}:function:${local.prefix}-catalog"]
+  }
+  statement {
+    sid       = "Logs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${local.logs}-evaluator:*"]
+  }
+}
+
+data "aws_iam_policy_document" "evaluator_all" {
+  source_policy_documents = [data.aws_iam_policy_document.evaluator.json, data.aws_iam_policy_document.spans.json]
+}
+
 data "aws_iam_policy_document" "sweeper" {
   statement {
     sid       = "FindExpiredLeases"
@@ -239,11 +303,12 @@ data "aws_iam_policy_document" "sweeper" {
 locals {
   policies = {
     submit       = data.aws_iam_policy_document.submit.json
-    orchestrator = data.aws_iam_policy_document.orchestrator.json
+    orchestrator = data.aws_iam_policy_document.orchestrator_all.json
     sandbox      = data.aws_iam_policy_document.sandbox.json
     sweeper      = data.aws_iam_policy_document.sweeper.json
-    catalog      = data.aws_iam_policy_document.catalog.json
-    storage      = data.aws_iam_policy_document.storage.json
+    catalog      = data.aws_iam_policy_document.catalog_all.json
+    storage      = data.aws_iam_policy_document.storage_all.json
+    evaluator    = data.aws_iam_policy_document.evaluator_all.json
   }
 }
 

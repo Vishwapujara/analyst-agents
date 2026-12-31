@@ -48,6 +48,7 @@ def submit(body: str | None) -> dict:
     if early is not None:   # clearly unanswerable: answered here, never queued
         table().put_item(Item={**record, "status": "cant_answer", "stage": "cant_answer",
                                "reason": early.message})
+        print(json.dumps({"run_id": run_id, "event": "early_exit", "reason": early.reason}))  # 6.4
         return respond(200, {"run_id": run_id, "status": "cant_answer", "reason": early.message})
 
     # The cache (4.9): the same question, on the same data, from the same release.
@@ -57,6 +58,7 @@ def submit(body: str | None) -> dict:
         table().put_item(Item={**record, "status": "done", "stage": "done", "message": "answered from the cache",
                                "cached_from": hit["run_id"], "release": release(),
                                **{k: hit[k] for k in ("sentence", "report_key", "report_files") if k in hit}})
+        print(json.dumps({"run_id": run_id, "event": "cache_hit", "cached_from": hit["run_id"]}))
         return respond(200, {"run_id": run_id, "status": "done", "cached": True, "sentence": hit.get("sentence"),
                              "check": f"GET /runs/{run_id}"})
 

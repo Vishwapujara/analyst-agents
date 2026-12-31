@@ -720,6 +720,29 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - **The official MCP client:** 3 requests per tool call.
   - **Keep calling in-process:** no boundary to show, no independent scaling or permissions.
 
+### ADR-26: Monitoring inside the free allowance *(decided Dec 31, 2026, Phase 6)*
+
+- **Traces (6.1):**
+  - OpenTelemetry spans are exported from the orchestrator, the catalog and storage servers and the evaluator to **X-Ray's OTLP endpoint**, signed with each function's own role (SigV4). Spans are stored in our own log group, `/analyst-agents/<env>/spans` (14 days).
+  - The sandbox is in a closed network, so it logs the trace ID instead of exporting.
+  - No ADOT layer or collector: they don't fit container images well, and a collector would be one more thing to run.
+- **Breakdown (6.3):** computed in-process from the run's own spans (a span processor that collects them), then saved on the run record and on its `finished` log line. Nothing is read back from X-Ray.
+- **Metrics (6.4):**
+  - **Log metric filters** on the JSON lines the functions already print, so no code calls CloudWatch.
+  - **No dimensions:** each dimension value is a separate billed metric. That gives **10 custom metrics, exactly the free 10.**
+  - Left out on purpose: lost leases (rare, and in the logs) and rule-check failures by check (on the trace as span events).
+- **Alarms (6.5):**
+  - 6 of the free 10, by email through SNS: dead-letter queue not empty, failed runs, orchestrator errors, sandbox throttles, tokens per hour (the cost signal, since Groq's free tier is $0), and nightly accuracy below 0.8.
+  - Plus one dashboard.
+- **Nightly evaluation (6.6):**
+  - EventBridge Scheduler runs a function at 07:00 UTC. It asks the 5 smoke questions through the real cloud path and judges them with the eval runner's judge.
+  - The accuracy goes onto one log line and into the `EvalAccuracy` metric (metrics are kept 15 months: the history).
+  - Not the full 30 questions: the free model tier's rate limits, and time.
+- **Alternatives:**
+  - **Embedded metric format:** same cost; needs code changes everywhere.
+  - **Managed Grafana/Prometheus:** a monthly cost.
+  - **X-Ray Transaction Search:** account-wide, with indexing settings; not needed when spans go to a named log group.
+
 ### Phase 1 data decisions *(Dec 15, 2026)*
 
 | Decision | Choice | Why | Effect on the gold answers |

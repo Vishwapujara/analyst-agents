@@ -61,6 +61,23 @@ variable "sandbox_function" {
   description = "Phase 5: the sandbox function the orchestrator sends code to; empty = run code in the orchestrator"
 }
 
+variable "nightly_eval" {
+  type        = bool
+  default     = false
+  description = "Phase 6: run the smoke evaluation every night (count can't depend on a role ARN: unknown until apply)"
+}
+
+variable "evaluator_role_arn" {
+  type    = string
+  default = ""
+}
+
+variable "spans_log_group" {
+  type        = string
+  default     = ""
+  description = "Phase 6: the log group X-Ray stores spans in; empty = spans aren't exported"
+}
+
 variable "mcp_urls" {
   type        = map(string)
   default     = {}
@@ -189,6 +206,7 @@ resource "aws_lambda_function" "orchestrator" {
       QUEUE_URL        = aws_sqs_queue.runs.url # to delay a retried message (4.6b)
       CHAOS_ENABLED    = var.chaos_enabled ? "1" : "0"
       SANDBOX_FUNCTION = var.sandbox_function
+      SPANS_LOG_GROUP  = var.spans_log_group
       CATALOG_URL      = lookup(var.mcp_urls, "catalog", "")
       STORAGE_URL      = lookup(var.mcp_urls, "storage", "")
     }
@@ -371,4 +389,94 @@ output "queue_arn" {
 
 output "dlq_arn" {
   value = aws_sqs_queue.dlq.arn
+}
+
+# --- 6.6: the nightly evaluation -----------------------------------------------------
+# The 5 smoke questions through the real cloud path every night, judged against the
+# gold answers; the accuracy becomes a metric (monitoring module).
+
+resource "aws_cloudwatch_log_group" "evaluator" {
+  count             = var.nightly_eval ? 1 : 0
+  name              = "/aws/lambda/${local.prefix}-evaluator"
+  retention_in_days = 14
+}
+
+resource "aws_lambda_function" "evaluator" {
+  count         = var.nightly_eval ? 1 : 0
+  function_name = "${local.prefix}-evaluator"
+  role          = var.evaluator_role_arn
+  package_type  = "Image"
+  image_uri     = "${aws_ecr_repository.this.repository_url}:${var.image_tag}"
+  architectures = ["arm64"]
+  memory_size   = 2048
+  timeout       = 900 # 5 questions, one after another, ~3-5 min; the most Lambda allows
+  ephemeral_storage {
+    size = 1024
+  }
+  image_config {
+    command = ["services.evaluator.handler.handler"]
+  }
+  environment {
+    variables = {
+      ENV              = var.env
+      DATA_BUCKET      = var.data_bucket
+      DATA_VERSION     = "v1"
+      ANALYST_DATA_DIR = "/tmp/data/parquet"
+      MODEL_PROFILE    = "cloud"
+      MPLCONFIGDIR     = "/tmp/mpl"
+      SANDBOX_FUNCTION = var.sandbox_function
+      CATALOG_URL      = lookup(var.mcp_urls, "catalog", "")
+      SPANS_LOG_GROUP  = var.spans_log_group
+    }
+  }
+  depends_on = [aws_cloudwatch_log_group.evaluator]
+}
+
+data "aws_iam_policy_document" "scheduler_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "scheduler" {
+  count              = var.nightly_eval ? 1 : 0
+  name               = "${local.prefix}-scheduler"
+  assume_role_policy = data.aws_iam_policy_document.scheduler_trust.json
+}
+
+resource "aws_iam_role_policy" "scheduler" {
+  count = var.nightly_eval ? 1 : 0
+  name  = "invoke-evaluator"
+  role  = aws_iam_role.scheduler[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "lambda:InvokeFunction",
+    Resource = aws_lambda_function.evaluator[0].arn }]
+  })
+}
+
+resource "aws_scheduler_schedule" "nightly_eval" {
+  count                        = var.nightly_eval ? 1 : 0
+  name                         = "${local.prefix}-nightly-eval"
+  schedule_expression          = "cron(0 7 * * ? *)" # 07:00 UTC = 2-3 am US Eastern
+  schedule_expression_timezone = "UTC"
+  flexible_time_window {
+    mode = "OFF"
+  }
+  target {
+    arn      = aws_lambda_function.evaluator[0].arn
+    role_arn = aws_iam_role.scheduler[0].arn
+    input    = jsonencode({})
+    retry_policy {
+      maximum_retry_attempts = 0 # a failed night shows as missing data, not as 3 more runs
+    }
+  }
+}
+
+output "evaluator_function" {
+  value = !var.nightly_eval ? null : aws_lambda_function.evaluator[0].function_name
 }
