@@ -1,0 +1,14 @@
+# Build context: keep secrets, data and local outputs out of the image
+.env
+.env.*
+.venv
+.git
+data/raw
+data/parquet
+runs
+reports
+infra
+tests
+evals
+**/__pycache__
+*.tfstate*

@@ -2,11 +2,13 @@
 # plus the slot for the model provider's API key in SSM Parameter Store.
 #
 #   role          can                                                       can't
-#   submit        runs table: get, put; logs                                data, reports, the key
-#   orchestrator  runs table: get, put, update; read data; write reports/*; data writes, deletes, other secrets
-#                 read its own key; logs
+#   submit        (the api function) runs table: get, put, update; send to   data, the key
+#                 the queue; read reports/* for links; logs
+#   orchestrator  take runs from the queue; runs table: get, put, update; read data; write reports/*; data writes, deletes, other secrets
+#                 read its own keys; logs
 #   sandbox       read data; write reports/*; logs                          runs table, the key, data writes
-#   sweeper       query the active_leases index, update runs; logs          S3, the key
+#   sweeper       query the active_leases index; get, update runs; send to   S3, the key
+#                 the queue; logs
 #
 # Only what exists now. Queues (Phase 4) and VPC network access (Phase 5) are added then.
 
@@ -36,21 +38,29 @@ variable "runs_table_arn" {
 
 locals {
   prefix = "analyst-agents-${var.env}"
+  # The run queue (Phase 4), by name: the pipeline module creates it and needs these roles
+  queue_arn = "arn:aws:sqs:${var.region}:${var.account_id}:analyst-agents-${var.env}-runs"
   # Each Lambda writes logs only to its own log group
   logs = "arn:aws:logs:${var.region}:${var.account_id}:log-group:/aws/lambda/${local.prefix}"
 }
 
-# --- The API key slot -------------------------------------------------------
-# Terraform creates it with a placeholder; the real key is set with the AWS CLI.
-# Anything Terraform sets is saved in its state file as plain text, so the real
-# key must never pass through Terraform.
-resource "aws_ssm_parameter" "model_key" {
-  name        = "/analyst-agents/${var.env}/openrouter-api-key"
-  description = "OpenRouter API key for the model layer. Set with the CLI, never in Terraform."
-  type        = "SecureString" # encrypted with the free AWS-managed aws/ssm key
-  value       = "placeholder-set-with-the-cli"
+# --- The model API keys --------------------------------------------------------
+# One SecureString per provider in SSM Parameter Store:
+#   /analyst-agents/<env>/groq-api-key, /analyst-agents/<env>/openrouter-api-key
+# They are created and set with the AWS CLI only (README), never by Terraform:
+# the AWS provider reads a parameter's decrypted value back on every refresh and
+# saves it in the state file, so even a placeholder plus ignore_changes would
+# copy the real key into state. Terraform only grants read access, by name.
+locals {
+  key_arns = "arn:aws:ssm:${var.region}:${var.account_id}:parameter/analyst-agents/${var.env}/*-api-key"
+}
+
+# Phase 3 created the OpenRouter slot with Terraform. Forget it without deleting
+# it, so the key already stored there stays.
+removed {
+  from = aws_ssm_parameter.model_key
   lifecycle {
-    ignore_changes = [value] # Terraform never overwrites or tracks the real value
+    destroy = false
   }
 }
 
@@ -66,16 +76,27 @@ data "aws_iam_policy_document" "lambda_trust" {
 }
 
 # --- What each role may do --------------------------------------------------
+# Used by the api function (submit and status, Phase 4)
 data "aws_iam_policy_document" "submit" {
   statement {
     sid       = "RunRecords"
-    actions   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+    actions   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
     resources = [var.runs_table_arn]
+  }
+  statement {
+    sid       = "QueueRuns"
+    actions   = ["sqs:SendMessage"]
+    resources = [local.queue_arn]
+  }
+  statement {
+    sid       = "ReportLinks" # a presigned link carries the signer's permission
+    actions   = ["s3:GetObject"]
+    resources = ["${var.reports_bucket_arn}/reports/*"]
   }
   statement {
     sid       = "Logs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${local.logs}-submit:*"]
+    resources = ["${local.logs}-api:*"]
   }
 }
 
@@ -101,9 +122,14 @@ data "aws_iam_policy_document" "orchestrator" {
     resources = ["${var.reports_bucket_arn}/reports/*"]
   }
   statement {
-    sid       = "ReadModelKey"
+    sid       = "TakeRuns"
+    actions   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes", "sqs:ChangeMessageVisibility"]
+    resources = [local.queue_arn]
+  }
+  statement {
+    sid       = "ReadModelKeys"
     actions   = ["ssm:GetParameter"]
-    resources = [aws_ssm_parameter.model_key.arn]
+    resources = [local.key_arns]
   }
   statement {
     sid       = "Logs"
@@ -144,8 +170,13 @@ data "aws_iam_policy_document" "sweeper" {
   }
   statement {
     sid       = "RequeueRuns"
-    actions   = ["dynamodb:UpdateItem"]
+    actions   = ["dynamodb:GetItem", "dynamodb:UpdateItem"]
     resources = [var.runs_table_arn]
+  }
+  statement {
+    sid       = "SendRequeued"
+    actions   = ["sqs:SendMessage"]
+    resources = [local.queue_arn]
   }
   statement {
     sid       = "Logs"
@@ -180,6 +211,6 @@ output "role_arns" {
   value = { for k, r in aws_iam_role.this : k => r.arn }
 }
 
-output "model_key_name" {
-  value = aws_ssm_parameter.model_key.name
+output "model_key_names" {
+  value = { for k in ["groq", "openrouter"] : k => "/analyst-agents/${var.env}/${k}-api-key" }
 }

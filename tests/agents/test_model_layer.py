@@ -54,6 +54,7 @@ def net(monkeypatch):
     fake = FakeNetwork()
     monkeypatch.setattr(client, "TRANSPORT", httpx2.MockTransport(fake))
     monkeypatch.setattr(client, "_sleep", lambda s: fake.__dict__.setdefault("slept", []).append(s))
+    monkeypatch.setattr(client, "_jitter", lambda lo, hi: hi)   # the longest wait: predictable
     monkeypatch.delenv("MODEL_PROFILE", raising=False)
     return fake
 
@@ -323,3 +324,11 @@ def test_replay_of_a_real_ollama_response(cfg):
     assert "dt.year == 2011" in r.text and "revenue" in r.text
     assert (r.input_tokens, r.output_tokens) == (58, 45)
     assert log.records[0].provider == "ollama" and log.records[0].ok
+
+
+def test_retry_waits_are_jittered_between_half_and_the_full_backoff(net, cfg, monkeypatch):
+    """Equal jitter (4.6): throttled workers don't all come back at the same instant."""
+    monkeypatch.setattr(client, "_jitter", lambda lo, hi: lo)   # the shortest wait
+    net.responses += [err(429), err(429), ok()]
+    complete("analyst", MESSAGES, log=CallLog())
+    assert net.slept == [1.0, 2.0]          # half of the 2 s and 4 s backoffs
