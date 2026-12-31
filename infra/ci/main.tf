@@ -38,9 +38,12 @@ provider "aws" {
   }
 }
 
+# GitHub's "immutable subject" format (this repo uses it): owner and repo with their
+# numeric IDs, so a renamed repo or a new one with the same name can't match.
+# `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` shows the prefix.
 variable "repo" {
   type    = string
-  default = "Vishwapujara/analyst-agents"
+  default = "Vishwapujara@145979397/analyst-agents@1498072885"
 }
 
 data "aws_caller_identity" "me" {}
