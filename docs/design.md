@@ -607,6 +607,47 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
 - **Alternatives:** recording the raw model replies and replaying them (that tests the code around the model, which the scripted tests already do, not the agent's behaviour on a change); comparing outputs by text (a reworded sentence isn't a regression); always the full eval (slow, Groq's daily limit fits about two a day).
 - **Consequences:** a planner change on rule-planned questions costs 0 tokens to check. The baseline must be refreshed after big changes, and the promote rule stops a worse run from overwriting it.
 
+### ADR-19: S3-managed encryption (SSE-S3), not KMS keys *(decided Dec 31, 2026, step 3.2)*
+
+- **Context:** data at rest must be encrypted (NFR-14). S3 offers three ways.
+- **Options:**
+  - **SSE-S3:** AWS owns and rotates the keys; free; on by default.
+  - **SSE-KMS with the AWS-managed key:** every read and write is a KMS request (a cost at volume) and is logged in CloudTrail.
+  - **SSE-KMS with our own key:** $1/month per key; the key policy is a second permission check on top of IAM; disabling the key locks every object at once; CloudTrail shows who decrypted what.
+- **Decision:** SSE-S3 for the data, reports and state buckets, plus an HTTPS-only bucket policy and Block Public Access.
+- **Why:** a public dataset, one user, no compliance need; what KMS adds (a second permission layer, an audit of every decrypt) protects nothing here that IAM doesn't already.
+- **Switch when:** customer or regulated data; a need to prove who read what; access across accounts. Cost of switching: a new default applies only to new objects, so existing ones are copied once.
+
+### ADR-20: The runs table, from its access patterns *(decided Dec 31, 2026, step 3.3)*
+
+- **Context:** DynamoDB is fast only for the queries its keys were designed for, so the queries come first.
+- **Access patterns:**
+  1. status of one run by ID (FR-2): `GetItem pk = RUN#<id>`, strongly consistent (4.8)
+  2. claim a run, move its stage, renew its lease, only if the expected state holds (4.6, 4.7): conditional `UpdateItem` on `RUN#<id>`
+  3. was this question answered before (FR-7): `GetItem pk = CACHE#<hash(question, data version, release)>`
+  4. runs whose lease expired (4.6d, the sweeper): `Query` on the index `active_leases`
+  - "list recent runs" is out of scope in v1 (requirements.md), so it isn't designed for; a time-ordered index can be added later without a migration.
+- **Decision:** one table, partition key `pk` only, two kinds of item (`RUN#`, `CACHE#`). Run IDs are random, so writes spread evenly: no hot partition. The index is **sparse**: only runs in progress carry `lease_shard` and `lease_expires_at`, so it holds just the live runs. Cache entries get a TTL (`expires_at`) and DynamoDB deletes them for free. On-demand billing ($0 idle); prod adds point-in-time recovery and deletion protection.
+- **Alternatives:** Postgres/RDS (flexible queries, but ~$15+/month always on, and no joins are needed); a Scan for the sweeper (fine at 100 items, slower and costlier as runs pile up); a separate cache table (fine too; one table is one set of permissions).
+
+### ADR-21: One IAM role per component; the API key in SSM, never in Terraform state; short-lived laptop logins *(decided Dec 31, 2026, step 3.4)*
+
+- **Context:** the sandbox runs code an LLM wrote, and a prompt injection could make that code try anything. A bug or a leak must be limited to what its role allows (NFR-14).
+- **Decision:** a role per component, written down first (`infra/modules/iam/main.tf`):
+
+  | Role | Can | Can't |
+  |---|---|---|
+  | submit | runs table: get, put; its logs | data, reports, the key |
+  | orchestrator | runs table: get, put, update; read data; read and write `reports/*`; read **its** key; its logs | change or delete data, delete reports, delete runs |
+  | sandbox | read data; write `reports/*`; its logs | the runs table, the key, change data |
+  | sweeper | query `active_leases`; update runs; its logs | S3, the key, scan the table |
+
+  Only what exists now: queue and network permissions come with Phases 4 and 5.
+- **The key:** an SSM SecureString (free; Secrets Manager is $0.40/secret/month and its rotation isn't needed for a provider key). Terraform creates the parameter with a placeholder and ignores its value; the real key is set with the CLI. Anything Terraform sets is stored in its state file in plain text, so the key never passes through Terraform. A separate provider key per environment, each with its own spending limit.
+- **Laptop logins:** `aws login` (short-lived credentials from the console sign-in, renewed for up to 12 hours), no access keys. IAM Identity Center was the plan, but it requires AWS Organizations, which moves a free-plan account to the paid plan and ends its credits.
+- **Checked:** 17 allowed/denied cases in the IAM policy simulator, e.g. the sandbox can read data but not change, delete or read the key.
+- **Alternatives:** one shared role (one bug gets every permission); the key in a Lambda environment variable (visible to anyone who can read the function's settings, and to all code in it, the sandbox's included).
+
 ### Phase 1 data decisions *(Dec 15, 2026)*
 
 | Decision | Choice | Why | Effect on the gold answers |
