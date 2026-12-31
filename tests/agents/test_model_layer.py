@@ -301,7 +301,7 @@ def test_call_log_totals_per_run_and_file(tmp_path, net, cfg):
     assert log.totals("a") == {"calls": 1, "input_tokens": 100, "output_tokens": 20, "cost_usd": 0.0}
     assert log.totals()["calls"] == 2
     lines = (tmp_path / "calls.jsonl").read_text().splitlines()
-    assert [json.loads(l)["agent"] for l in lines] == ["planner", "writer"]
+    assert [json.loads(line)["agent"] for line in lines] == ["planner", "writer"]
 
 
 # --- a real recorded response ------------------------------------------------------------

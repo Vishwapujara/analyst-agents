@@ -211,12 +211,46 @@ resource "aws_lambda_function" "orchestrator" {
       STORAGE_URL      = lookup(var.mcp_urls, "storage", "")
     }
   }
+  publish    = true # 7.6: every change is a numbered version; the "live" alias says which one runs
   depends_on = [aws_cloudwatch_log_group.fn]
+}
+
+# --- 7.6: gradual rollout ---------------------------------------------------------------
+# The queue triggers the alias, not the function. infra/scripts/canary.py moves the
+# alias from the old version to the new one: 10% of runs for 5 minutes (alias
+# weights), then all of them, or back to the old version if the canary alarm fires.
+# (CodeDeploy does the same with the same alias weights, but AWS's free plan doesn't
+# include it: SubscriptionRequiredException.) Terraform creates the alias once and
+# then leaves its version to the canary script (ignore_changes).
+resource "aws_lambda_alias" "live" {
+  name             = "live"
+  function_name    = aws_lambda_function.orchestrator.function_name
+  function_version = aws_lambda_function.orchestrator.version
+  lifecycle {
+    ignore_changes = [function_version, routing_config]
+  }
+}
+
+# The canary's alarm: errors through the alias, 2 or more in a minute. Not the
+# 5-minute orchestrator-errors alarm (monitoring module): too slow for a 5-minute canary.
+# It has no actions: the canary script reads it.
+resource "aws_cloudwatch_metric_alarm" "canary" {
+  alarm_name          = "${local.prefix}-orchestrator-canary-errors"
+  alarm_description   = "Errors through the live alias during a release: CodeDeploy rolls back."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Errors"
+  dimensions          = { FunctionName = aws_lambda_function.orchestrator.function_name, Resource = "${aws_lambda_function.orchestrator.function_name}:live" }
+  statistic           = "Sum"
+  threshold           = 2
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  period              = 60
+  evaluation_periods  = 1
+  treat_missing_data  = "notBreaching"
 }
 
 resource "aws_lambda_event_source_mapping" "runs" {
   event_source_arn = aws_sqs_queue.runs.arn
-  function_name    = aws_lambda_function.orchestrator.arn
+  function_name    = aws_lambda_alias.live.arn
   batch_size       = 1 # one run per invocation
   scaling_config {
     maximum_concurrency = 2 # the lowest allowed: Groq's free tier allows ~8K tokens a minute
@@ -381,6 +415,10 @@ output "queue_url" {
 
 output "dlq_url" {
   value = aws_sqs_queue.dlq.url
+}
+
+output "orchestrator_function" {
+  value = aws_lambda_function.orchestrator.function_name
 }
 
 output "queue_arn" {

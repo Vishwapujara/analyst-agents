@@ -292,7 +292,7 @@ def cache_answer(run_id: str, question: str, fields: dict) -> None:
 def handler(event, context=None) -> dict:
     tracing.setup_cloud()
     for record in event.get("Records", []):           # batch size 1: one run per invocation
-        def make_visible_in(seconds: int, handle=record.get("receiptHandle")):
+        def make_visible_in(seconds: int, handle=record.get("receiptHandle")):  # noqa: B008 (binds this message)
             if handle:
                 clients()["sqs"].change_message_visibility(QueueUrl=env("QUEUE_URL"), ReceiptHandle=handle,
                                                            VisibilityTimeout=seconds)
