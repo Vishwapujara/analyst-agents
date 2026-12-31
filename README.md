@@ -197,3 +197,26 @@ by replaying its saved inputs, and scored against the gold answers:
     uv run python -m evals.agent_check --agent analyst    # replay one agent
     uv run python -m evals.e2e_check --smoke              # 5 questions, one per path
     uv run python -m evals.agent_check --promote runs/eval-.../baseline-rules-on.json
+
+## Infrastructure (Phase 3)
+
+All AWS resources are Terraform, in `infra/` (us-east-1):
+
+    infra/bootstrap/       account-wide, applied once: the budget and the state bucket (local state)
+    infra/modules/         storage (data + reports buckets), runs_table (DynamoDB), iam (roles + key slot)
+    infra/envs/dev, prod   call the modules; each keeps its own state in S3
+
+Sign in (short-lived, no access keys), then build or remove an environment:
+
+    aws login --profile analyst-dev && export AWS_PROFILE=analyst-dev
+    terraform -chdir=infra/envs/dev apply      # or destroy
+    infra/scripts/upload_data.sh dev           # the data isn't Terraform: upload after a rebuild
+
+After a rebuild, set the model key (it never goes through Terraform, so it isn't in state):
+
+    read -s "KEY?Paste the OpenRouter key (hidden): "; echo
+    aws ssm put-parameter --name /analyst-agents/dev/openrouter-api-key --type SecureString --overwrite --value "$KEY"; unset KEY
+
+The budget's email goes in `infra/bootstrap/local.auto.tfvars` (git-ignored): `alert_email = "..."`.
+Decisions: ADR-19 (encryption), ADR-20 (runs table), ADR-21 (roles and the key).
+

@@ -20,6 +20,8 @@ __pycache__/
 .terraform/
 *.tfstate
 *.tfstate.*
+# Personal values (e.g. the alert email): never committed
+*.auto.tfvars
 
 # Model call logs and run outputs
 runs/
