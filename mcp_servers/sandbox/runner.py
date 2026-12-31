@@ -94,10 +94,18 @@ def _command(workdir: str) -> tuple[list[str], str]:
     return python, "process"
 
 
+# The real limit is the watchdog's, on memory actually used (RSS), checked every
+# POLL_S. RLIMIT_AS caps *reserved address space*, which libraries reserve far
+# beyond what they use: pyarrow aborted (SIGABRT, exit -6) loading a 30 MB table
+# under a 1x cap while using 430 MB (found in AWS Lambda, Phase 4; it needed ~4x).
+# So it's only a backstop against a runaway allocation between two polls.
+ADDRESS_SPACE_FACTOR = 8
+
+
 def _limit_memory(memory_mb: int):
     def apply():
         try:  # works on Linux; macOS refuses, and the watchdog covers it
-            limit = memory_mb * 2**20
+            limit = memory_mb * ADDRESS_SPACE_FACTOR * 2**20
             resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
         except (ValueError, OSError):
             pass

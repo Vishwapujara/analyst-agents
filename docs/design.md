@@ -643,10 +643,41 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   | sweeper | query `active_leases`; update runs; its logs | S3, the key, scan the table |
 
   Only what exists now: queue and network permissions come with Phases 4 and 5.
-- **The key:** an SSM SecureString (free; Secrets Manager is $0.40/secret/month and its rotation isn't needed for a provider key). Terraform creates the parameter with a placeholder and ignores its value; the real key is set with the CLI. Anything Terraform sets is stored in its state file in plain text, so the key never passes through Terraform. A separate provider key per environment, each with its own spending limit.
+- **The keys:** one SSM SecureString per provider, `/analyst-agents/<env>/{groq,openrouter}-api-key` (free; Secrets Manager is $0.40/secret/month and its rotation isn't needed for a provider key). **Created and set with the CLI only; Terraform doesn't manage them**, it only lets the orchestrator read `/analyst-agents/<env>/*-api-key`. *Corrected Dec 31, step 4.0:* Phase 3 first created the parameter in Terraform with a placeholder and `ignore_changes`. That doesn't keep the key out of state: the AWS provider reads the decrypted value back on every refresh and saves it, so the next apply would have copied the real key into the state file. A `removed` block (destroy = false) took the parameter out of Terraform without deleting the stored key. A separate provider key per environment, each with its own spending limit.
 - **Laptop logins:** `aws login` (short-lived credentials from the console sign-in, renewed for up to 12 hours), no access keys. IAM Identity Center was the plan, but it requires AWS Organizations, which moves a free-plan account to the paid plan and ends its credits.
 - **Checked:** 17 allowed/denied cases in the IAM policy simulator, e.g. the sandbox can read data but not change, delete or read the key.
 - **Alternatives:** one shared role (one bug gets every permission); the key in a Lambda environment variable (visible to anyone who can read the function's settings, and to all code in it, the sandbox's included).
+
+### ADR-22: Reliability: claim, lease, fencing token, sweeper, checkpoints *(decided Dec 31, 2026, steps 4.6-4.7)*
+
+- **Context:** SQS delivers at least once, a worker can crash or stall mid-run, and Lambda requires the queue's visibility timeout to be at least the function's timeout (15 min here), so SQS alone would notice a crash only after 15 minutes (NFR-8, NFR-9, NFR-10).
+- **Decision** (`services/runs.py`, `services/sweeper/`):
+  - **Claim:** a conditional write; it succeeds only if the run is queued, or running with an expired lease, and has attempts left. It sets a 2-minute lease and increments `attempt`.
+  - **Heartbeat:** a background thread renews the lease every 60 s.
+  - **Fencing token:** `attempt`. Every worker write requires `attempt = mine`, so a stalled worker whose lease was taken over can't overwrite the new one; its writes fail and it stops.
+  - **Sweeper:** every minute it queries the sparse index for expired leases, requeues the run (record first, then message), and waits 5 minutes before requeueing it again. After 3 attempts the run fails.
+  - **Optimistic locking:** `version` on every write; the sweeper writes only if the version is still the one it read.
+  - **Errors:** temporary → released, message delayed with backoff and jitter. Permanent → failed, message deleted. Poison → dead-letter queue after 3 receives.
+  - **Checkpoints:** after the plan and after approval; a retry resumes there.
+- **Guarantee:** at-least-once delivery + idempotent processing = effectively exactly once.
+- **Alternatives:**
+  - Rely on SQS redelivery only: 15 minutes to notice a crash.
+  - Step Functions: retries and state built in, but more moving parts and cost per transition; revisit at scale.
+  - A lock without a fencing token: a stalled worker could still write after losing it.
+
+### ADR-23: Consistency choices and the answer cache *(decided Dec 31, 2026, steps 4.8-4.9)*
+
+- **Consistency:**
+  - Status reads are **strongly consistent**: a user checking right after submitting must find the run (twice the read cost, still tiny).
+  - Cache lookups are **eventually consistent**: a stale miss only costs a recompute.
+  - Every worker write is **conditional**.
+- **Cache:**
+  - **Key:** `sha256(normalized question | data version | release)`. The release is the image tag, and the image holds the code, prompts and model config, so any change to them changes the key: a new release never serves an old, possibly wrong answer.
+  - **Normalized:** case, spacing and the final "?" are ignored.
+  - **Lifetime:** 7 days, then DynamoDB's TTL deletes it for free. Only done answers with a report are cached.
+- **Alternatives:**
+  - Semantic (embedding) matching: catches rephrasings, but can return a different question's answer; exact keys are safe.
+  - ElastiCache: always on, ~$12+/month.
 
 ### Phase 1 data decisions *(Dec 15, 2026)*
 

@@ -1,0 +1,359 @@
+# Phase 4 Part A: the serverless pipeline.
+#
+#   POST /runs ─► API Gateway (API key + usage plan) ─► api Lambda ─► runs table: queued
+#                                                          │
+#                                                          ▼
+#                                    SQS queue ──(3 failed receives)──► dead-letter queue
+#                                                          │
+#                                                          ▼
+#                              orchestrator Lambda (at most 2 at once: Groq's free tier)
+#                                runs the Phase 2 pipeline, report ─► S3 reports/<run_id>/
+#   GET /runs/{id} ─► api Lambda ─► status + a presigned report link
+#
+# Both functions run the same container image (services/Dockerfile) with a
+# different handler. The image is built and pushed by infra/scripts/deploy.sh.
+
+variable "env" {
+  type = string
+}
+
+variable "region" {
+  type = string
+}
+
+variable "image_tag" {
+  type        = string
+  description = "The image to run (written to image_tag.auto.tfvars by infra/scripts/deploy.sh)"
+}
+
+variable "runs_table_name" {
+  type = string
+}
+
+variable "data_bucket" {
+  type = string
+}
+
+variable "reports_bucket" {
+  type = string
+}
+
+variable "api_role_arn" {
+  type = string
+}
+
+variable "orchestrator_role_arn" {
+  type = string
+}
+
+variable "sweeper_role_arn" {
+  type = string
+}
+
+variable "force_destroy" {
+  type    = bool
+  default = false
+}
+
+variable "chaos_enabled" {
+  type        = bool
+  default     = false
+  description = "dev only: lets test messages crash a worker on purpose (the break-it tests, 4.11)"
+}
+
+locals {
+  prefix = "analyst-agents-${var.env}"
+  # The orchestrator may run up to 12 min (runs are capped at 10 by the run limits, 2.8).
+  # Lambda requires the queue's visibility timeout to be at least the function's timeout,
+  # or a message would reappear while its first worker is still on it (4.11c).
+  orchestrator_timeout_s = 720
+  visibility_timeout_s   = 900
+}
+
+# --- The image registry -------------------------------------------------------
+resource "aws_ecr_repository" "this" {
+  name                 = local.prefix
+  image_tag_mutability = "IMMUTABLE" # a tag always means the same image: rollbacks are exact
+  force_delete         = var.force_destroy
+  image_scanning_configuration {
+    scan_on_push = true # known vulnerabilities in the image's packages
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "this" {
+  repository = aws_ecr_repository.this.name
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "keep the last 5 images (storage costs money)"
+      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 5 }
+      action       = { type = "expire" }
+    }]
+  })
+}
+
+# --- The queue ------------------------------------------------------------------
+resource "aws_sqs_queue" "dlq" {
+  name                      = "${local.prefix}-runs-dlq"
+  message_retention_seconds = 1209600 # 14 days to inspect and redrive
+  sqs_managed_sse_enabled   = true
+}
+
+resource "aws_sqs_queue" "runs" {
+  name                       = "${local.prefix}-runs"
+  visibility_timeout_seconds = local.visibility_timeout_s
+  message_retention_seconds  = 345600 # 4 days
+  sqs_managed_sse_enabled    = true
+  redrive_policy = jsonencode({
+    deadLetterTargetArn = aws_sqs_queue.dlq.arn
+    maxReceiveCount     = 3 # a poison message stops after 3 tries (4.1)
+  })
+}
+
+resource "aws_sqs_queue_redrive_allow_policy" "dlq" {
+  queue_url = aws_sqs_queue.dlq.id
+  redrive_allow_policy = jsonencode({
+    redrivePermission = "byQueue"
+    sourceQueueArns   = [aws_sqs_queue.runs.arn]
+  })
+}
+
+# --- Logs: created here so they get a retention period (the default keeps them forever)
+resource "aws_cloudwatch_log_group" "fn" {
+  for_each          = toset(["api", "orchestrator", "sweeper"])
+  name              = "/aws/lambda/${local.prefix}-${each.key}"
+  retention_in_days = 14
+}
+
+# --- The functions ---------------------------------------------------------------
+resource "aws_lambda_function" "api" {
+  function_name = "${local.prefix}-api"
+  role          = var.api_role_arn
+  package_type  = "Image"
+  image_uri     = "${aws_ecr_repository.this.repository_url}:${var.image_tag}"
+  architectures = ["arm64"]
+  memory_size   = 1024
+  timeout       = 29 # API Gateway waits at most 29 s
+  image_config {
+    command = ["services.api.handler.handler"]
+  }
+  environment {
+    variables = {
+      ENV            = var.env
+      RUNS_TABLE     = var.runs_table_name
+      QUEUE_URL      = aws_sqs_queue.runs.url
+      REPORTS_BUCKET = var.reports_bucket
+      DATA_VERSION   = "v1" # part of the cache key (4.9)
+      MPLCONFIGDIR   = "/tmp/mpl"
+    }
+  }
+  depends_on = [aws_cloudwatch_log_group.fn]
+}
+
+resource "aws_lambda_function" "orchestrator" {
+  function_name = "${local.prefix}-orchestrator"
+  role          = var.orchestrator_role_arn
+  package_type  = "Image"
+  image_uri     = "${aws_ecr_repository.this.repository_url}:${var.image_tag}"
+  architectures = ["arm64"]
+  memory_size   = 2048
+  timeout       = local.orchestrator_timeout_s
+  ephemeral_storage {
+    size = 1024 # /tmp: the tables (~31 MB) and the sandbox's working folders
+  }
+  image_config {
+    command = ["services.orchestrator.handler.handler"]
+  }
+  environment {
+    variables = {
+      ENV              = var.env
+      RUNS_TABLE       = var.runs_table_name
+      DATA_BUCKET      = var.data_bucket
+      DATA_VERSION     = "v1"
+      ANALYST_DATA_DIR = "/tmp/data/parquet"
+      REPORTS_BUCKET   = var.reports_bucket
+      MODEL_PROFILE    = "cloud"
+      MPLCONFIGDIR     = "/tmp/mpl"
+      QUEUE_URL        = aws_sqs_queue.runs.url # to delay a retried message (4.6b)
+      CHAOS_ENABLED    = var.chaos_enabled ? "1" : "0"
+    }
+  }
+  depends_on = [aws_cloudwatch_log_group.fn]
+}
+
+resource "aws_lambda_event_source_mapping" "runs" {
+  event_source_arn = aws_sqs_queue.runs.arn
+  function_name    = aws_lambda_function.orchestrator.arn
+  batch_size       = 1 # one run per invocation
+  scaling_config {
+    maximum_concurrency = 2 # the lowest allowed: Groq's free tier allows ~8K tokens a minute
+  }
+}
+
+# --- The sweeper (4.6d): every minute, requeue runs whose worker stopped responding
+resource "aws_lambda_function" "sweeper" {
+  function_name = "${local.prefix}-sweeper"
+  role          = var.sweeper_role_arn
+  package_type  = "Image"
+  image_uri     = "${aws_ecr_repository.this.repository_url}:${var.image_tag}"
+  architectures = ["arm64"]
+  memory_size   = 256
+  timeout       = 60
+  image_config {
+    command = ["services.sweeper.handler.handler"]
+  }
+  environment {
+    variables = {
+      ENV        = var.env
+      RUNS_TABLE = var.runs_table_name
+      QUEUE_URL  = aws_sqs_queue.runs.url
+    }
+  }
+  depends_on = [aws_cloudwatch_log_group.fn]
+}
+
+resource "aws_cloudwatch_event_rule" "sweep" {
+  name                = "${local.prefix}-sweep"
+  description         = "Requeue runs whose lease expired (crashed workers)"
+  schedule_expression = "rate(1 minute)"
+}
+
+resource "aws_cloudwatch_event_target" "sweep" {
+  rule = aws_cloudwatch_event_rule.sweep.name
+  arn  = aws_lambda_function.sweeper.arn
+}
+
+resource "aws_lambda_permission" "sweep" {
+  statement_id  = "AllowEventBridge"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.sweeper.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.sweep.arn
+}
+
+# --- The API ---------------------------------------------------------------------
+resource "aws_api_gateway_rest_api" "this" {
+  name = "${local.prefix}-api"
+  endpoint_configuration {
+    types = ["REGIONAL"]
+  }
+}
+
+resource "aws_api_gateway_resource" "runs" {
+  rest_api_id = aws_api_gateway_rest_api.this.id
+  parent_id   = aws_api_gateway_rest_api.this.root_resource_id
+  path_part   = "runs"
+}
+
+resource "aws_api_gateway_resource" "run" {
+  rest_api_id = aws_api_gateway_rest_api.this.id
+  parent_id   = aws_api_gateway_resource.runs.id
+  path_part   = "{id}"
+}
+
+locals {
+  routes = {
+    submit = { resource_id = aws_api_gateway_resource.runs.id, method = "POST" }
+    status = { resource_id = aws_api_gateway_resource.run.id, method = "GET" }
+  }
+}
+
+resource "aws_api_gateway_method" "this" {
+  for_each         = local.routes
+  rest_api_id      = aws_api_gateway_rest_api.this.id
+  resource_id      = each.value.resource_id
+  http_method      = each.value.method
+  authorization    = "NONE"
+  api_key_required = true # no key, no access (4.10)
+}
+
+resource "aws_api_gateway_integration" "this" {
+  for_each                = local.routes
+  rest_api_id             = aws_api_gateway_rest_api.this.id
+  resource_id             = each.value.resource_id
+  http_method             = aws_api_gateway_method.this[each.key].http_method
+  integration_http_method = "POST" # Lambda is always invoked with POST
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.api.invoke_arn
+}
+
+resource "aws_lambda_permission" "api" {
+  statement_id  = "AllowApiGateway"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "apigateway.amazonaws.com"
+  source_arn    = "${aws_api_gateway_rest_api.this.execution_arn}/*/*"
+}
+
+resource "aws_api_gateway_deployment" "this" {
+  rest_api_id = aws_api_gateway_rest_api.this.id
+  triggers = {
+    redeploy = sha1(jsonencode([aws_api_gateway_method.this, aws_api_gateway_integration.this]))
+  }
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_api_gateway_stage" "v1" {
+  rest_api_id   = aws_api_gateway_rest_api.this.id
+  deployment_id = aws_api_gateway_deployment.this.id
+  stage_name    = "v1"
+}
+
+# The key and its limits. The key's value is generated by AWS and kept in
+# Terraform's state (private, encrypted bucket); it only unlocks this
+# rate-limited API. Rotate it with: terraform apply -replace=module.pipeline.aws_api_gateway_api_key.owner
+resource "aws_api_gateway_api_key" "owner" {
+  name = "${local.prefix}-owner"
+}
+
+resource "aws_api_gateway_usage_plan" "owner" {
+  name = "${local.prefix}-owner"
+  api_stages {
+    api_id = aws_api_gateway_rest_api.this.id
+    stage  = aws_api_gateway_stage.v1.stage_name
+  }
+  throttle_settings {
+    rate_limit  = 2 # requests per second
+    burst_limit = 5
+  }
+  quota_settings {
+    limit  = 200 # requests per day
+    period = "DAY"
+  }
+}
+
+resource "aws_api_gateway_usage_plan_key" "owner" {
+  key_id        = aws_api_gateway_api_key.owner.id
+  key_type      = "API_KEY"
+  usage_plan_id = aws_api_gateway_usage_plan.owner.id
+}
+
+output "api_url" {
+  value = "${aws_api_gateway_stage.v1.invoke_url}/runs"
+}
+
+output "api_key_id" {
+  value = aws_api_gateway_api_key.owner.id
+}
+
+output "ecr_repository_url" {
+  value = aws_ecr_repository.this.repository_url
+}
+
+output "queue_url" {
+  value = aws_sqs_queue.runs.url
+}
+
+output "dlq_url" {
+  value = aws_sqs_queue.dlq.url
+}
+
+output "queue_arn" {
+  value = aws_sqs_queue.runs.arn
+}
+
+output "dlq_arn" {
+  value = aws_sqs_queue.dlq.arn
+}

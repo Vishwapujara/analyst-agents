@@ -14,6 +14,7 @@ What this layer guarantees for every call:
 """
 
 import json
+import random
 import time
 from dataclasses import dataclass, field
 
@@ -22,6 +23,8 @@ import openai
 
 from agents.model_layer.calls import CallLog, CallRecord, call_log
 from agents.model_layer.config import ModelSettings, resolve
+
+_jitter = random.uniform   # tests replace it to make waits predictable (4.6)
 
 # Tests and record/replay swap the network for something else (see replay.py).
 TRANSPORT: httpx2.BaseTransport | None = None
@@ -211,6 +214,9 @@ def complete(
             if not error.retryable or attempt == max_attempts:
                 break
             delay = min(cap, base * 2 ** (attempt - 1))
+            # Equal jitter (4.6): half the backoff, plus a random part of the other half,
+            # so workers throttled together don't all retry at the same instant
+            delay = delay / 2 + _jitter(0, delay / 2)
             _sleep(max(delay, min(cap, _retry_after(e) or 0)))
 
     log.add(CallRecord(

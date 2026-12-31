@@ -42,6 +42,25 @@ module "runs_table" {
   env    = local.env
 }
 
+variable "image_tag" {
+  type        = string
+  description = "Set by infra/scripts/deploy.sh in image_tag.auto.tfvars"
+}
+
+module "pipeline" {
+  source                = "../../modules/pipeline"
+  env                   = local.env
+  region                = local.region
+  image_tag             = var.image_tag
+  runs_table_name       = module.runs_table.name
+  data_bucket           = module.storage.bucket_names["data"]
+  reports_bucket        = module.storage.bucket_names["reports"]
+  api_role_arn          = module.iam.role_arns["submit"]
+  orchestrator_role_arn = module.iam.role_arns["orchestrator"]
+  sweeper_role_arn      = module.iam.role_arns["sweeper"]
+  force_destroy         = false
+}
+
 module "iam" {
   source             = "../../modules/iam"
   env                = local.env
@@ -64,6 +83,22 @@ output "roles" {
   value = module.iam.role_arns
 }
 
-output "model_key_name" {
-  value = module.iam.model_key_name
+output "model_key_names" {
+  value = module.iam.model_key_names
+}
+
+output "api_url" {
+  value = module.pipeline.api_url
+}
+
+output "api_key_id" {
+  value = module.pipeline.api_key_id
+}
+
+output "ecr_repository_url" {
+  value = module.pipeline.ecr_repository_url
+}
+
+output "dlq_url" {
+  value = module.pipeline.dlq_url
 }

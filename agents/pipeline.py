@@ -45,7 +45,7 @@ infrastructure (Phase 4), and would hide the logic.
 
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from typing import Callable
 
@@ -96,6 +96,7 @@ class Answer:
     send_backs: int = 0
     replaced: list = field(default_factory=list)   # plans and analyses a send-back replaced (still cost tokens)
     run_id: str = ""
+    resumed_from: str | None = None       # the checkpoint a retried run started from (4.6c)
     report: Report | None = None
     writing: Writing | None = None
     saved: store.Saved | None = None
@@ -148,16 +149,34 @@ def _timed(a: Answer, name: str, started: float, detail: str) -> None:
     a.stages.append(Stage(name, int((time.monotonic() - started) * 1000), detail))
 
 
+# --- Checkpoints (4.6c) ----------------------------------------------------------
+# A retried run (a crashed worker, a lost lease) resumes from the last finished
+# stage instead of paying for the model calls again:
+#   "plan"      the accepted plan (classify and retrieve are rules: they rerun for free)
+#   "approved"  the plan, code, result and the Reviewer's notes: only the Writer is left
+# A checkpoint is plain JSON-ready data, stored with the run (services/orchestrator).
+_PLAN_FIELDS = {f.name for f in fields(Plan)} - {"changes"}
+
+
+def plan_to_dict(p: Plan) -> dict:
+    return {k: v for k, v in p.__dict__.items() if k in _PLAN_FIELDS}
+
+
+def plan_from_dict(d: dict) -> Plan:
+    return Plan(**{k: v for k, v in d.items() if k in _PLAN_FIELDS})
+
+
 def new_run_id() -> str:
     return f"run-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
 
 
 def _write_and_save(a: Answer, model: Callable, profile: str | None, save: Callable | None,
-                    say: Callable[[str, str], None]) -> None:
+                    say: Callable[[str, str], None], code: str, result: dict | None,
+                    notes: list[str]) -> None:
     say("write", "writing the report")
     t = time.monotonic()
     with tracing.stage("write") as sp:
-        inp = ReportInput(a.question, a.plan, a.analysis.code or "", a.result, notes=a.notes,
+        inp = ReportInput(a.question, a.plan, code, result, notes=notes,
                           run={"run_id": a.run_id, "model_calls": a.model_calls,
                                "input_tokens": a.input_tokens, "send_backs": a.send_backs})
         a.report, a.writing = write(inp, model=model, profile=profile, run_id=a.run_id)
@@ -175,9 +194,12 @@ def answer(question: str, *, model: Callable = complete,
            run_code: Callable = runner.run, profile: str | None = None,
            run_id: str | None = None, save: Callable | None = store.save_report,
            limits: RunLimits | None = None, on_status: Callable[[Status], None] | None = None,
-           clock: Callable[[], float] = time.monotonic) -> Answer:
+           clock: Callable[[], float] = time.monotonic, checkpoint: dict | None = None,
+           on_checkpoint: Callable[[str, dict], None] | None = None) -> Answer:
     """save=None: write the report but don't store it (tests, evals).
     limits: the run's hard ends (2.8); on_status: called with each status update.
+    checkpoint: the last one saved by an earlier attempt of this run, to resume from;
+    on_checkpoint(name, data): called when a stage worth saving finishes (4.6c).
     Each run is one trace (2.9) when tracing is set up (observability/tracing.py)."""
     a = Answer(question, run_id=run_id or new_run_id())
     budget = Budget(limits, clock)
@@ -198,7 +220,7 @@ def answer(question: str, *, model: Callable = complete,
                           rules="on" if switch.enabled() else "off",
                           limits=asdict(budget.limits))
         try:
-            _run(a, say, guarded_model, guarded_code, profile, save)
+            _run(a, say, guarded_model, guarded_code, profile, save, checkpoint, on_checkpoint)
         except LimitReached as e:
             stage = a.updates[-1].stage if a.updates else "classify"
             a.status, a.reason, a.stopped_by = "failed", str(e), e.limit
@@ -214,10 +236,19 @@ def answer(question: str, *, model: Callable = complete,
 
 
 def _run(a: Answer, say: Callable[[str, str], None], model: Callable, run_code: Callable,
-         profile: str | None, save: Callable | None) -> None:
+         profile: str | None, save: Callable | None, checkpoint: dict | None = None,
+         on_checkpoint: Callable[[str, dict], None] | None = None) -> None:
     """The flow itself, one span per stage. Every ending sets a.status and
     returns; a limit raises LimitReached."""
     question, run_id = a.question, a.run_id
+    saved_point = (checkpoint or {}).get("name")
+    keep = on_checkpoint or (lambda name, data: None)
+    if saved_point == "approved":     # only the Writer is left
+        d = checkpoint["data"]
+        a.plan, a.resumed_from = plan_from_dict(d["plan"]), "approved"
+        say("resume", "resuming: the analysis was already approved")
+        _write_and_save(a, model, profile, save, say, d["code"], d["result"], d.get("notes", []))
+        return
     say("classify", "checking the question")
     t = time.monotonic()
     with tracing.stage("classify") as sp:
@@ -241,6 +272,10 @@ def _run(a: Answer, say: Callable[[str, str], None], model: Callable, run_code: 
     failed = [f"{x.name}: {x.message}" for x in checks if not x.passed]
     _timed(a, "retrieve", t, f"tables {r.tables}" + (f", unsure {r.unsure}" if r.unsure else "")
            + (f", checks failed {failed}" if failed else ""))
+
+    if saved_point == "plan":         # classify and retrieve reran (rules, free); the plan didn't
+        a.plan, a.resumed_from = plan_from_dict(checkpoint["data"]["plan"]), "plan"
+        say("resume", "resuming from the saved plan")
 
     # The Reviewer's reason, for whoever redoes the work (only one is set at a time)
     feedback: str | None = None          # for the Planner
@@ -273,6 +308,7 @@ def _run(a: Answer, say: Callable[[str, str], None], model: Callable, run_code: 
                 _timed(a, "plan", t, f"{who}: failed: {p.failed}")
                 return
             _timed(a, "plan", t, f"{who}: answer {p.answer}, {len(p.steps)} steps")
+            keep("plan", {"plan": plan_to_dict(p)})
 
         t = time.monotonic()
         p = a.plan
@@ -308,7 +344,9 @@ def _run(a: Answer, say: Callable[[str, str], None], model: Callable, run_code: 
         a.reviews.append(v)
         _timed(a, "review", t, f"{v.source}: {v.verdict}" + (f" ({v.cause}): {v.reason}" if v.cause else ""))
         if v.verdict == "approve":
-            _write_and_save(a, model, profile, save, say)
+            keep("approved", {"plan": plan_to_dict(p), "code": out.code or "", "result": out.result,
+                              "notes": a.notes})
+            _write_and_save(a, model, profile, save, say, out.code or "", out.result, a.notes)
             return
         if v.verdict == "failed":
             a.status, a.reason = "failed", f"the Reviewer gave no valid verdict: {v.reason}"

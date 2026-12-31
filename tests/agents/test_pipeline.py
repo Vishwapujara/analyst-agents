@@ -246,3 +246,41 @@ def test_with_rules_off_even_a_question_the_rules_can_plan_goes_to_the_model(mon
     a = answer("What was total revenue in the UK in 2011?", model=model, run_code=sandbox(ran(UK)))
     assert a.plan.source == "model" and a.plan.unsure == ["rules_off"]
     assert model.agents == ["planner", "analyst", "reviewer", "writer"]
+
+
+# --- Checkpoints (4.6c) --------------------------------------------------------------
+
+def test_checkpoints_are_saved_after_the_plan_and_after_approval():
+    saved = []
+    a = answer(UK_Q, model=ScriptedModel(CODE, APPROVE), run_code=sandbox(ran(UK)),
+               on_checkpoint=lambda name, data: saved.append((name, json.loads(json.dumps(data)))))
+    assert a.status == "done" and [n for n, _ in saved] == ["plan", "approved"]
+    approved = saved[1][1]
+    assert approved["result"]["value"]["net_revenue"] == 7590460.61 and "result =" in approved["code"]
+
+
+def test_resuming_after_approval_calls_only_the_writer():
+    saved = {}
+    first = answer(UK_Q, model=ScriptedModel(CODE, APPROVE), run_code=sandbox(ran(UK)),
+                   on_checkpoint=lambda name, data: saved.update({name: json.loads(json.dumps(data))}))
+    model, run = ScriptedModel(), sandbox()          # any model or sandbox call would fail the test
+    again = answer(UK_Q, model=model, run_code=run, checkpoint={"name": "approved", "data": saved["approved"]})
+    assert again.status == "done" and again.resumed_from == "approved"
+    assert model.agents == [] and run.calls == []
+    assert again.report.sentence == first.report.sentence
+
+
+def test_resuming_from_a_plan_skips_the_planner():
+    saved = {}
+    model = ScriptedModel(f"```json\n{json.dumps(PLAN)}\n```", "```python\nresult = {'one_order_customers': 1618}\n```",
+                          APPROVE, "1,618 customers have placed only one order.")
+    answer("How many customers have placed only one order?", model=model,
+           run_code=sandbox(ran({"one_order_customers": 1618})),
+           on_checkpoint=lambda name, data: saved.update({name: json.loads(json.dumps(data))}))
+    model2 = ScriptedModel("```python\nresult = {'one_order_customers': 1618}\n```", APPROVE,
+                           "1,618 customers have placed only one order.")
+    again = answer("How many customers have placed only one order?", model=model2,
+                   run_code=sandbox(ran({"one_order_customers": 1618})),
+                   checkpoint={"name": "plan", "data": saved["plan"]})
+    assert again.status == "done" and again.resumed_from == "plan"
+    assert "planner" not in model2.agents and model2.agents[0] == "analyst"

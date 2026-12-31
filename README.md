@@ -212,11 +212,35 @@ Sign in (short-lived, no access keys), then build or remove an environment:
     terraform -chdir=infra/envs/dev apply      # or destroy
     infra/scripts/upload_data.sh dev           # the data isn't Terraform: upload after a rebuild
 
-After a rebuild, set the model key (it never goes through Terraform, so it isn't in state):
+The model keys are set with the CLI only (Terraform doesn't manage them, so they never reach its state).
+They survive `terraform destroy`; set them once per environment and provider (`groq`, `openrouter`):
 
-    read -s "KEY?Paste the OpenRouter key (hidden): "; echo
-    aws ssm put-parameter --name /analyst-agents/dev/openrouter-api-key --type SecureString --overwrite --value "$KEY"; unset KEY
+    read -s "KEY?Paste the key (hidden): "; echo
+    aws ssm put-parameter --name /analyst-agents/dev/groq-api-key --type SecureString --overwrite --value "$KEY"; unset KEY
 
 The budget's email goes in `infra/bootstrap/local.auto.tfvars` (git-ignored): `alert_email = "..."`.
 Decisions: ADR-19 (encryption), ADR-20 (runs table), ADR-21 (roles and the key).
+
+## The cloud pipeline (Phase 4)
+
+Deploy (build the image, push it, apply), from the repo root:
+
+    aws login --profile analyst-dev && export AWS_PROFILE=analyst-dev
+    infra/scripts/deploy.sh dev
+
+Ask a question (the API key is read into a variable, never printed):
+
+    URL=$(terraform -chdir=infra/envs/dev output -raw api_url)
+    KEY=$(aws apigateway get-api-key --api-key $(terraform -chdir=infra/envs/dev output -raw api_key_id) --include-value --query value --output text)
+    curl -s -X POST $URL -H "x-api-key: $KEY" -d '{"question": "What was total revenue in the UK in 2011?"}'
+    curl -s $URL/<run_id> -H "x-api-key: $KEY"      # status; when done, a report link valid for an hour
+
+Every agent runs on Groq's free tier in the cloud (`MODEL_PROFILE=cloud`); the key is in SSM
+(`/analyst-agents/dev/groq-api-key`).
+
+Reliability (Phase 4 Part B, ADR-22): runs are claimed with a lease (`services/runs.py`),
+a sweeper requeues crashed runs every minute, and retries resume from checkpoints.
+Repeat questions are answered from a 7-day cache (ADR-23). The cloud failure tests:
+
+    AWS_PROFILE=analyst-dev uv run python infra/scripts/break_it.py dev     # dev only
 

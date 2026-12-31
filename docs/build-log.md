@@ -75,5 +75,125 @@ Each entry: **what we did → what happened → the lesson.**
   - Prod was built the same way, with deletion protection and point-in-time recovery on.
 - **Lesson:** a rebuild shows what lives *outside* Terraform. Here that's the data upload and the API key. Both are now in the README as one command each.
 
-### Still to do by hand
-- **Set the real OpenRouter key** in each environment's SSM parameter. Use a separate key per environment, each with its own spending limit. The parameter currently holds a placeholder.
+### 9. The dev OpenRouter key
+- **Did:** the user created an OpenRouter key `analyst-agents-dev` ($1 limit) and saved it with `read -s` (hidden prompt) and `aws ssm put-parameter`.
+- **Happened:**
+  - The first question was "where do I paste the key in this command?" Answer: nowhere. `read -s` *asks* for it after the command runs, and shows nothing while you paste.
+  - Checked by the parameter's version only (2 = the placeholder was replaced), never by printing the key.
+- **Lesson:** a key typed into a command line (`--value sk-or-...`) lands in `~/.zsh_history`. Reading it into a variable first keeps it out of the history.
+
+---
+
+## Phase 4: the serverless pipeline (Dec 31, 2026 →)
+
+### 1. A free model for the cloud
+- **Asked:** run the cloud models for free, since the OpenRouter budget is small.
+- **Options:**
+  - Groq's free tier: $0, ~200K tokens/day, ~30 questions a day, one at a time
+  - Bedrock: paid from the AWS credits, ~$0.002/question
+  - OpenRouter `:free` models: ~50 requests/day
+- **Chose:** Groq as the main option, Bedrock as the backup, OpenRouter as a third option.
+
+### 2. A design flaw found in Phase 3: the key would have reached Terraform state
+- **Did:** made the single key slot into one per provider (groq, openrouter), with a `moved` block so Terraform wouldn't delete and recreate the existing slot and lose the stored key.
+- **Happened:**
+  - The plan said the OpenRouter slot would be "updated in-place" and its version would bump.
+  - Checking *why* showed the real problem. The AWS provider **reads the parameter back, decrypted, on every refresh and stores it in state**. `ignore_changes` only stops Terraform from *changing* the value, not from *recording* it. So the next apply would have copied the real key into the state file, which Phase 3 claimed couldn't happen.
+  - The state still held only the placeholder (version 1), because no apply had run since the key was set. So nothing had leaked.
+- **Fix:**
+  - Terraform no longer manages the key parameters. The roles allow `ssm:GetParameter` on `/analyst-agents/<env>/*-api-key` by name, and the CLI creates and sets the keys.
+  - A `removed { lifecycle { destroy = false } }` block made Terraform forget the parameter **without deleting it**. The plan said "will no longer be managed by Terraform, but will not be destroyed".
+  - Afterwards: the key was still version 2; 0 SSM parameters in either state; the dev orchestrator can read dev's keys but not prod's or any other secret.
+- **Lesson:**
+  - **"Ignore changes" is not "don't store".** Ask where a secret ends up, not just whether Terraform will overwrite it.
+  - Read every "update in-place" on a secret before applying.
+  - `moved` renames without recreating; `removed` with `destroy = false` stops managing without deleting.
+
+### 3. Part A built: image, queue, functions, API
+- **Did:**
+  - **The image:** one container image (`services/Dockerfile`, arm64) used by both functions, each with a different handler. `.dockerignore` keeps `.env`, the data and local outputs out of it.
+  - **Terraform:** a `pipeline` module (ECR, SQS + dead-letter queue, 2 Lambdas, REST API with an API key and usage plan).
+  - **Deploy:** `infra/scripts/deploy.sh` (build → push → apply).
+  - **Tests:** 15 handler tests with fake AWS clients.
+- **Happened:**
+  - **Docker Desktop wasn't running:** the build needs it.
+  - **Checking the image:** 1.6 GB (the Lambda limit is 10 GB); all code imports; no `.env` and no data inside.
+  - **Lambda has no git:** the release version (`tracing.release()`) comes from a `RELEASE` value baked into the image instead.
+  - **The code folder is read-only in Lambda:** the data folder can now be set (`ANALYST_DATA_DIR`), and the tables are downloaded to `/tmp`.
+- **Lesson:** find what the code assumes about its machine (git, writable folders, local files) before moving it.
+
+### 4. The first cloud request: "Forbidden" with a valid key
+- **Happened:** right after the deploy, a request *with* the API key got 403, like one without it.
+- **Checked:**
+  - the key exists (40 characters, enabled; never printed)
+  - it's linked to the usage plan
+  - the plan covers stage `v1`
+- **Cause:** new API keys and usage plans take a minute or two to start working. The same request worked a few minutes later.
+- **Lesson:** right after creating something in AWS, "denied" can mean "not active yet". Check the configuration before changing it, then retry.
+
+### 5. The first real run failed in the sandbox: exit code -6
+- **Happened:**
+  - The unanswerable question got "can't answer" in 9 s, without the queue.
+  - The real question went queued → running → the Analyst called Groq (2,234 tokens) → **"running the code" → failed: the process ended without a result (exit code -6)**.
+- **Reproduced locally** in the same image with the real data:
+  - under the sandbox's 1,024 MB limit, loading a table **aborted**
+  - without the limit it worked, and used **430 MB**
+- **Cause:** on Linux the limit is `setrlimit(RLIMIT_AS)`, which caps **reserved address space**, not memory in use. pyarrow reserves far more than it uses, gets refused, and aborts (SIGABRT = -6). This path had **never run on Linux with real data**: CI has no data, and macOS doesn't enforce the limit.
+- **Fix:** the real limit stays the watchdog's, which checks memory in use (RSS) every 50 ms and kills the process above 1,024 MB. The address-space cap becomes a backstop at **8×**. Tested in the image: 2× still aborts, 4× works, 8× gives headroom. All 754 tests pass, including "memory hog is stopped".
+- **Side note:** the user thought the Groq key was broken. It wasn't. The run had already made a Groq call (2,234 tokens), and the failure came later, in the sandbox.
+- **Lesson:**
+  - **Reproduce first, in the same environment** (same image, same data), then fix.
+  - Know what a limit measures: reserved memory vs. memory used.
+  - Read *where* in the run it failed before blaming a component.
+
+### 6. Part A works end to end
+- **Did:** redeployed with the sandbox fix (`deploy.sh dev`) and asked q03 again through the API.
+- **Happened:**
+  - Status went queued → running → done in about 15 s (6.1 s of work, 2 model calls, 4,781 tokens).
+  - **The answer matches the gold answer exactly:** £7,590,460.61 net (£8,019,210.82 gross − £428,750.21 returns).
+  - The report link opened (HTTP 200, Markdown). The same URL without its signature got 403.
+- **Lesson:** the API, queue, orchestrator, model and storage each worked alone before; the first full run is still where the surprises show up (the address-space limit). Run the real path early.
+
+### 7. Parts B and C: reliability and the cache
+- **Did:**
+  - checkpoints in the pipeline (after the plan and after approval)
+  - jitter on model retries
+  - `services/runs.py` (claim, lease, fencing, release, requeue, optimistic locking)
+  - the orchestrator rewritten around it, with a heartbeat thread and the temporary/permanent/poison error split
+  - the sweeper Lambda on a 1-minute schedule
+  - the answer cache
+  - `schema_version` and tolerant readers
+- **Happened:**
+  - **The jitter seam landed inside a class.** A text search for `def _` matched `def __init__` first and broke the file. It was moved after the imports.
+  - **9 run-state tests failed at first:** `runs.py` had imported its own copy of `table`, so the test's patch didn't reach it. It now looks the table up through the module.
+  - **The first claim incremented `attempt` in a second write.** It's now one atomic write (`SET attempt = if_not_exists(attempt, 0) + 1` in the claim itself), so there's no gap between "won the claim" and "counted the attempt".
+  - **Testing conditional writes needs a real DynamoDB.** Added `moto` (test-only), with the table and index exactly as Terraform builds them.
+  - **The model layer's retries were invisible in the cloud,** so each run now records `model_retries`. Needed to prove test (d).
+  - **In the cloud:** q13 "How many orders were placed in 2010?" was done in 15 s, correct (19,627), attempt 1. The same question again (other case and spacing) came **from the cache in 0.12 s**. The record shows version 12, checkpoint "approved", the lease fields removed, and release and models recorded.
+- **Lesson:**
+  - Search-and-insert edits need a unique anchor.
+  - Patch where a name is *looked up*, not where it's defined.
+  - If two fields must change together, change them in one conditional write.
+- **Part D** was on hold at first (the user's choice), then run: see entry 8.
+
+### 8. Part D: breaking it on purpose (`infra/scripts/break_it.py dev`)
+- **Did:** ran the failure tests against dev. Each one either sends real traffic or uses a dev-only crash hook (`CHAOS_ENABLED=1`, never in prod).
+- **Happened:**
+  - **The script wouldn't start:** `MissingDependencyException`. `aws login` credentials need `botocore[crt]`, which the AWS CLI has and our Python didn't. Added as a dev dependency.
+  - **c passed for the wrong reason.** We expected AWS to refuse a 60 s queue for a 720 s function, and it refused, but because the role had no permission on the test queue. Now the test grants a temporary permission (removed in `finally`, checked) and passes only if the refusal names the rule: *"Queue visibility timeout: 60 seconds is less than Function timeout: 720 seconds"*.
+  - **e (poison):** a "not json" message reached the dead-letter queue in 31 s (3 receives, 10 s apart).
+  - **a (duplicate):** two copies of one message → one `claimed`, one `skipped`, attempt 1.
+  - **cache:** first ask 12.2 s, the same question in other case and spacing 0.16 s, from the cache.
+  - **f (resume):** a normal q20 used 4 model calls and 6,473 tokens. One crashed right after approval was picked up by the sweeper, resumed from "approved" on attempt 2, and needed **1 call, 446 tokens** (only the Writer).
+  - **b found a real bug.** The crash hook was only in the first message. The sweeper's new message didn't carry it, so attempt 2 ran normally and the run finished "done". The hook now lives on the run record (what every attempt reads); a unit test covers it.
+  - **d tested almost nothing.** q17 and q20 came from the cache (b and f had just asked them), and q27 left early as unanswerable. Only one of four runs really ran. d now puts its runs straight on the queue.
+  - **The rerun hit 429s from our own API.** The script polled status through the API every 5 s and used up the key's daily quota (200). The usage plan did its job; the script now reads status from DynamoDB.
+  - **After the fixes, b and d pass:**
+    - **b:** 3 claims and 3 crashes, about 3 minutes apart (2-minute lease, then the next 1-minute sweep). After the third, the sweeper marked it failed: *"the worker stopped responding on attempt 3 of 3"*. It never got stuck, and nothing reached the dead-letter queue.
+    - **d:** 4 runs at once on the Groq free tier → **16 rate-limit retries** (4, 2, 7, 3), all absorbed by backoff with jitter; all 4 done on attempt 1.
+  - **Result: all 7 pass** (`runs/break-it-*.json`, local only).
+- **Lesson:**
+  - A test that expects an error must check *which* error.
+  - Test hooks must travel the same path as the state they test: the record, not the message.
+  - The cache can silently empty a load test.
+  - Test tooling counts against your own limits too.

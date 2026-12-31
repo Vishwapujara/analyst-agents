@@ -5,7 +5,8 @@
 #   local  Ollama on the laptop: free, for daily work
 #   fast   Groq free tier: quick checks (low daily limits, not for evals)
 #   eval   OpenRouter gpt-oss-120b: evals, paid from the $3 credit
-#   cloud  Bedrock on AWS credits: Phases 4+ (not built yet)
+#   cloud  AWS Lambda (Phase 4+): every agent on Groq's free tier; Bedrock
+#          (AWS credits) is the backup if the daily limit gets in the way
 
 default_profile: local
 
@@ -50,6 +51,11 @@ profiles:
     default: {provider: groq, model: openai/gpt-oss-120b}
   eval:
     default: {provider: openrouter, model: openai/gpt-oss-120b}
+  # In AWS (Phase 4): no Ollama there, so every agent, the Analyst included,
+  # uses gpt-oss-120b on Groq's free tier ($0; ~200K tokens a day, ~30 questions).
+  # The key comes from SSM (/analyst-agents/<env>/groq-api-key), not .env.
+  cloud:
+    default: {provider: groq, model: openai/gpt-oss-120b}
   # The rules on/off comparison (2.10): the laptop's agents as in `local`, but
   # the Planner and Reviewer on OpenRouter instead of Groq's free tier, whose
   # 200K tokens a day can't hold both runs. Same model, one pinned host.

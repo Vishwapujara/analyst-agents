@@ -46,7 +46,10 @@ tracer = trace.get_tracer(SERVICE)
 
 @cache
 def release() -> str:
-    """The code version a run used: the git commit, '+dirty' with uncommitted changes."""
+    """The code version a run used: the git commit, '+dirty' with uncommitted changes.
+    In AWS there's no git: the image is built with RELEASE set to its tag (Phase 4)."""
+    if os.environ.get("RELEASE"):
+        return os.environ["RELEASE"]
     try:
         sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
                              timeout=2).stdout.strip()
