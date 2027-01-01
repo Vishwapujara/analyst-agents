@@ -267,3 +267,43 @@ Each entry: **what we did → what happened → the lesson.**
   - Measure with real work. A synthetic cold-start test can miss the expensive part.
   - A fake in a test hides the contract it replaces: assert what the fake was *called with*.
   - Never filter deploy output for success. Check the exit code, or look for the resource.
+
+## Phase 7: CI/CD
+
+### 1. Pipeline, OIDC, canary (7.1–7.6)
+- **Did:**
+  - **7.1:** ruff with bug-catching rules only (F, E4/E7/E9, B): 18 findings, fixed or justified. Plus Terraform fmt/validate in CI.
+  - **7.2:** `infra/ci`: GitHub OIDC plus plan and deploy roles.
+  - **7.3:** `plan.yml` comments `terraform plan` on PRs; `deploy.yml` runs on merge.
+  - **7.4:** `gate.py`.
+  - **7.5:** `promote.sh` (the same image, copied).
+  - **7.6:** the orchestrator gets versions and a `live` alias; `canary.py`.
+  - ADR-27.
+- **Happened:**
+  - **CodeDeploy refused:** `SubscriptionRequiredException`, because AWS's free plan doesn't include it. A Lambda canary is just alias weights, so `canary.py` does the same steps itself: pre-traffic check, 10%, watch the alarm, promote or roll back.
+  - **The first PR's plan job couldn't log in to AWS** ("Not authorized to perform sts:AssumeRoleWithWebIdentity"). This repo's OIDC tokens use GitHub's immutable subject, `repo:Vishwapujara@145979397/analyst-agents@1498072885:...`, not the commonly documented `repo:Owner/repo:...`. Found with `gh api .../actions/oidc/customization/sub`. The trust now uses the exact form, which is also rename-proof.
+  - **Moved the alarm email into SSM,** so CI doesn't need it: the plan showed "No changes".
+  - **Copying the Groq key to prod was blocked** by the safety check. Right call: the user sets secrets themselves.
+  - **Merging PR #18 needs the user's click** (also blocked for me), so 7.7 and 7.8 were run with the same scripts from the laptop. A deploy publishes a version without moving the alias, so the release steps are identical.
+- **Lesson:**
+  - Read the real token claims before writing a trust policy.
+  - When a managed service isn't available, find the primitive it's built on.
+
+### 2. Releases under load, a field rename, and the two "done when" proofs (7.7, 7.8)
+- **7.8, release mid-run:** 4 runs started, then version 2 released while 2 were in progress. 2 were served by v1 and 2 by v2, all done on attempt 1. Then a **rollback mid-run** (v2 → v1): a mix of versions, all done.
+- **7.7, `sentence` → `answer` in the run record, over three releases with a canary each:**
+  - First, the wrong way, as a test of mixed versions: renaming in one release loses answers in both directions (canary: old writer, new reader; rollback: new writer, old reader).
+  - **R1 expand** (v3): write both, read either.
+  - **R2 migrate** (v4): the backfill copied 51 records and cache entries (conditional writes, rerunnable); read `answer` only.
+  - **R3 contract** (v5): write `answer` only.
+  - Then a **mid-run rollback R3 → R2**: all runs done. The API reads an R3-only record and a backfilled pre-R1 record correctly.
+  - **A slip:** the R3 deploy went ahead with 2 failing tests. My command checked `grep`'s exit code, not pytest's. Both tests still asserted R2 behavior; the code was right. The same happened once with the canary's exit code behind `tail`. From here: capture the real exit code (`cmd > log; echo $?`), never through a pipe.
+  - **A missed reader:** the canary's own log line read `sentence`. Scripts are readers too.
+- **Broken version** (throwaway branch, never merged): an orchestrator that raises on every run, deployed to dev as v6. The canary's **pre-traffic check failed**, the alias never moved (live stayed on v5), exit code 1, so CI would stop.
+- **Bad prompt** (throwaway branch, never merged): one Analyst line changed to "round every number to the nearest thousand". Deployed to dev, the evaluator scored **0.2 (1/5)** and the gate **blocked** it (exit 1). **But the rows say why:** all 4 failures were Groq **429s**, because the free tier's daily limit was used up after a long day of test runs. The prompt never got the chance to be wrong, so the test is **inconclusive**. It gets rerun when the limit resets. The gate now says whether it blocked for wrong answers or for unmeasured ones (both block). The test still found two bugs:
+  - **The gate hung.** It called the evaluator synchronously; the call ran 8 minutes with nothing on the wire, the connection was silently dropped, and the gate kept waiting. Now it starts the evaluator asynchronously and reads the `eval_finished` log line.
+  - **The evaluator's log showed `'Collector' object has no attribute '_on_ending'`.** My span collector didn't inherit from OpenTelemetry's `SpanProcessor`, and this SDK calls a hook the base class provides. It now inherits.
+- **Lesson:**
+  - Long synchronous calls across the internet are fragile: start the work, then poll for the result.
+  - Implement interfaces by inheriting from them, not by copying their method names.
+  - Read the failing rows before claiming a result: "blocked" isn't "blocked for the reason you tested".

@@ -743,6 +743,29 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - **Managed Grafana/Prometheus:** a monthly cost.
   - **X-Ray Transaction Search:** account-wide, with indexing settings; not needed when spans go to a named log group.
 
+### ADR-27: Releases: OIDC, a hand-rolled canary, an accuracy gate, expand → contract *(decided Dec 31, 2026, Phase 7)*
+
+- **No keys in GitHub:**
+  - **OIDC:** each workflow run gets a 1-hour AWS session if its token's `sub` claim matches exactly. This repo uses GitHub's **immutable subject** (`repo:Owner@id/repo@id:...`); the plain `repo:Owner/repo:...` form was refused on the first try.
+  - **Plan role:** read-only, pull requests only, with an explicit deny on the model keys.
+  - **Deploy role:** only the `dev`/`prod` GitHub environments, which only `main` may use. It's PowerUserAccess (no IAM, Organizations or account) plus IAM for `analyst-agents-{dev,prod}-*` roles only. It can't change the CI roles.
+  - **The model keys and the alarm email stay in SSM;** CI never sees them. The accuracy gate runs the evaluator *inside* AWS and reads back only the score.
+- **Canary (7.6):**
+  - The orchestrator is published as numbered versions, and the queue triggers a `live` alias.
+  - `terraform apply` publishes a version but leaves the alias alone (`ignore_changes`). `infra/scripts/canary.py` then:
+    1. invokes the new version directly with one real run (pre-traffic check)
+    2. gives it 10% of runs by alias weights
+    3. watches a 1-minute errors alarm
+    4. promotes, or rolls back
+  - **CodeDeploy was the plan,** but AWS's free plan refuses it (`SubscriptionRequiredException`). It uses the same alias weights, so the script is the same mechanism.
+  - Only the orchestrator is canaried: that's where runs happen. The API, sweeper, sandbox and MCP servers switch at apply, so they must work with both orchestrator versions (the 7.7 rule).
+- **Gate (7.4):**
+  - After dev's canary, the evaluator's smoke score must be ≥ 0.8, or prod isn't touched.
+  - Prompts, prompt modules and rules are in the image, so every change to them passes the gate.
+  - Not tiered by what changed (NFR-22): the 5-question smoke run takes ~1–3 min and costs nothing on the free tier. The per-agent replay tests (`evals/agent_check.py`) need local models, so they stay a laptop check.
+- **Promotion (7.5):** prod gets the image dev tested, copied between registries, never rebuilt.
+- **Schema changes (7.7):** expand → migrate (with a conditional backfill) → contract, one release each, so every release works with the one before and after it.
+
 ### Phase 1 data decisions *(Dec 15, 2026)*
 
 | Decision | Choice | Why | Effect on the gold answers |
