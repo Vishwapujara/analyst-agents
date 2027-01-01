@@ -4,13 +4,16 @@
 
 > *"What was total revenue in the UK in 2011?"* → **"Net revenue in the United Kingdom in 2011 was £7,590,460.61 (£8,019,210.82 gross sales minus £428,750.21 returns)."**, plus a report with the result table, a chart where one fits, the method, the assumptions and the code that produced it. *(A real answer from the production deployment, 21.5 s, checked against the gold answer.)*
 
+**Live demo:** https://d3peck2u2kv88d.cloudfront.net/ (sign up with an email; 3 new questions a day, since it runs on a free model tier).
+
 The data is [Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii) (UCI): about 1M invoice lines from a UK online retailer, 2009–2011.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    U[Client] -->|POST /runs + API key| API[API Gateway<br/>+ api Lambda]
+    U[Browser or client] -->|/web + Cognito token<br/>or /runs + API key| API[API Gateway<br/>+ api Lambda]
+    U -.->|loads the app, signs in| W[Web app: CloudFront + S3<br/>sign-in: Cognito]
     API -->|cache hit| U
     API -->|run record| DDB[(DynamoDB<br/>runs + cache)]
     API --> Q[SQS queue] --> O[Orchestrator Lambda<br/>live alias, canary]
@@ -35,6 +38,16 @@ flowchart LR
 6. **Writer** (`agents/writer/`): the answer sentence comes from a template where possible. **Every number in the report is checked** against the result.
 
 Each stage writes a checkpoint, so a crashed run resumes where it stopped instead of starting over.
+
+## Web app
+
+React + TypeScript (`web/`), on CloudFront with a private S3 bucket. Sign-in through Cognito; anyone can sign up with a verified email.
+- **Ask:** example questions, then a live page for the run: a 7-step timeline, the answer, the report with its chart, and the run's details.
+- **History** of your questions, and **"What can I ask?"** (the tables and example questions).
+- **Ops**, for admins: alarms, queue and dead-letter depth, the live release and canary, the latest nightly evaluation, and the last 24 h of runs with p50/p95 and trace links.
+- **Limits:** 3 new questions per person a day and 15 for the whole site, because Groq's free tier allows 100 model requests a day. Answers from the cache and questions the rules turn away don't count.
+
+The site ships in the same deploy as the backend: dev gets it after the canary and the accuracy gate, and prod gets the same build after approval.
 
 ## Results (all measured; details in [`docs/build-log.md`](docs/build-log.md))
 
@@ -84,9 +97,9 @@ Security: [`docs/security-review.md`](docs/security-review.md), checked against 
 
 ## Tech
 
-Python 3.13, pandas, DuckDB · AWS Lambda (container images, arm64), SQS, DynamoDB, S3, API Gateway, VPC endpoints, X-Ray, CloudWatch, SNS, EventBridge Scheduler · Terraform (8 modules, dev and prod) · MCP (Streamable HTTP) · OpenTelemetry · GitHub Actions with OIDC · `gpt-oss-120b` on Groq / OpenRouter, Ollama locally.
+Python 3.13, pandas, DuckDB · AWS Lambda (container images, arm64), SQS, DynamoDB, S3, API Gateway, VPC endpoints, X-Ray, CloudWatch, SNS, EventBridge Scheduler, CloudFront, Cognito · Terraform (10 modules, dev and prod) · MCP (Streamable HTTP) · OpenTelemetry · React, TypeScript, Vite, TanStack Query · GitHub Actions with OIDC · `gpt-oss-120b` on Groq / OpenRouter, Ollama locally.
 
-**Size:** ~9,100 lines of Python, ~2,200 lines of Terraform, **812 tests** (unit tests replay recorded model responses; they never make real calls).
+**Size:** ~9,450 lines of Python, ~2,800 lines of Terraform, ~1,750 lines of TypeScript, **822 Python tests + 11 web tests** (unit tests replay recorded model responses; they never make real calls).
 
 ## Run it
 
@@ -95,14 +108,15 @@ Locally, with the [development guide](docs/development.md):
 ```bash
 uv sync
 uv run python -m data.build      # download the data, build the Parquet tables
-uv run pytest                    # 812 tests, no network needed
+uv run pytest                    # 822 tests, no network needed
+cd web && npm ci && npm test     # the web app's tests; `npm run dev` serves it locally
 ```
 
 In AWS: the Terraform roots are `infra/bootstrap` (state bucket, budget), `infra/ci` (GitHub OIDC roles) and `infra/envs/{dev,prod}`. The first deployment is `infra/scripts/deploy.sh dev`; after that, every merge to `main` deploys through `.github/workflows/deploy.yml`.
 
 ## What's not built
 
-- **No web UI.** The API is the interface (out of scope in [`docs/requirements.md`](docs/requirements.md)).
+- **No custom domain.** The site uses its CloudFront address.
 - **No large load test.** Phase 8's stress test was skipped: on the free model tier (100 requests a day) it would measure the provider's limits, not the design. The AWS account's limit of 10 concurrent functions is also known.
 - **Not on Bedrock.** The plan allowed it; the free tiers of Groq and OpenRouter were enough.
 - **The accuracy gate isn't tiered.** It always runs the same 5 questions (ADR-27).
