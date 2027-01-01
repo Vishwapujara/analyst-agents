@@ -85,9 +85,16 @@ def setup(endpoint: str | None = None, exporter=None) -> bool:
 _cloud = False
 
 
-class Collector:
+def _span_processor_base():
+    from opentelemetry.sdk.trace import SpanProcessor
+    return SpanProcessor
+
+
+class Collector(_span_processor_base()):
     """Keeps each trace's finished spans in memory, so the orchestrator can work out
-    where a run's time went (6.3) without reading them back from X-Ray."""
+    where a run's time went (6.3) without reading them back from X-Ray.
+    A SpanProcessor subclass: the SDK calls hooks a plain class doesn't have
+    (found in dev: "'Collector' object has no attribute '_on_ending'")."""
 
     def __init__(self):
         self.spans: dict[str, list] = {}

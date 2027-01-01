@@ -95,23 +95,36 @@ gate_spec.loader.exec_module(gate)
 
 
 class EvalLam:
-    def __init__(self, out=None, error=False):
-        self.out, self.error = out, error
+    def invoke(self, FunctionName, InvocationType, Payload):
+        assert InvocationType == "Event"           # never a long synchronous call
+        return {"StatusCode": 202}
 
-    def invoke(self, FunctionName, Payload):
-        r = {"Payload": io.BytesIO(json.dumps(self.out or {"errorMessage": "x"}).encode())}
-        return r | ({"FunctionError": "Unhandled"} if self.error else {})
+
+class Logs:
+    def __init__(self, out, after=1):
+        self.out, self.after, self.calls = out, after, 0
+
+    def filter_log_events(self, logGroupName, filterPattern, startTime):
+        self.calls += 1
+        if self.out is None or self.calls < self.after:
+            return {"events": []}
+        return {"events": [{"message": "2027-01-01 INFO " + json.dumps(self.out)}]}
 
 
 def evaluation(correct):
     rows = [{"id": f"q{i}", "correct": i < correct, "seconds": 1.0, "detail": "d"} for i in range(5)]
-    return {"rows": rows, "accuracy": correct / 5, "correct": correct, "total": 5, "release": "abc"}
+    return {"event": "eval_finished", "rows": rows, "accuracy": correct / 5, "correct": correct, "total": 5,
+            "release": "abc"}
+
+
+def check(out, after=1):
+    return gate.gate("dev", 0.8, lam=EvalLam(), logs=Logs(out, after), sleep=lambda s: None)
 
 
 def test_the_gate_passes_at_the_minimum_and_blocks_below_it():
-    assert gate.gate("dev", 0.8, lam=EvalLam(evaluation(4))) == 0
-    assert gate.gate("dev", 0.8, lam=EvalLam(evaluation(3))) == 1
+    assert check(evaluation(4), after=3) == 0
+    assert check(evaluation(3)) == 1
 
 
-def test_a_broken_evaluator_blocks_too():
-    assert gate.gate("dev", 0.8, lam=EvalLam(error=True)) == 1
+def test_no_result_blocks_too():
+    assert check(None) == 1

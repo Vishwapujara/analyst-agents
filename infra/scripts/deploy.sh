@@ -14,7 +14,16 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 REPO="${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com/analyst-agents-${ENV}"
 
 TAG=$(git rev-parse --short HEAD)
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+DIRTY=$(git status --porcelain --untracked-files=no)
+if [ -n "$DIRTY" ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
+  # CI promotes the image to prod by the commit's tag: a "-dirty" tag there
+  # means something in CI changed a tracked file (Jan 1, 2027: terraform init
+  # added the Linux checksum to a lock file that had only the Mac one).
+  echo "refusing to deploy: CI changed tracked files:" >&2
+  echo "$DIRTY" >&2
+  exit 1
+fi
+if [ -n "$DIRTY" ]; then
   TAG="${TAG}-dirty-$(date +%Y%m%d%H%M%S)"
 fi
 echo "== image tag: ${TAG}"

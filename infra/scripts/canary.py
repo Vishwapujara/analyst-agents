@@ -53,7 +53,7 @@ def pre_traffic_check(lam, ddb, fn: str, version: str, prefix: str) -> tuple[boo
         return False, f"version {version} raised: {r['Payload'].read()[:300]!r}"
     item = ddb.get_item(Key={"pk": f"RUN#{run_id}"}, ConsistentRead=True)["Item"]
     ok = item.get("status") == "done"
-    return ok, f"check run {run_id}: {item.get('status')} {item.get('sentence') or item.get('reason') or ''}"[:300]
+    return ok, f"check run {run_id}: {item.get('status')} {item.get('answer') or item.get('sentence') or item.get('reason') or ''}"[:300]
 
 
 def alarm_fired(cw, name: str) -> bool:

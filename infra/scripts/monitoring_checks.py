@@ -48,7 +48,7 @@ def check_breakdown():
     r = plain(r)
     state.update(run_id=run_id, trace_id=r.get("trace_id"), since=int(t * 1000) - 5000)
     b = r.get("breakdown") or {}
-    results["breakdown"] = {"run_id": run_id, "status": r["status"], "sentence": r.get("sentence"),
+    results["breakdown"] = {"run_id": run_id, "status": r["status"], "sentence": (r.get("answer") or r.get("sentence")),
                             "trace_id": r.get("trace_id"), "breakdown": b,
                             "pass": r["status"] == "done" and bool(b.get("ms"))
                             and round(sum(b.get("share", {}).values())) == 100}

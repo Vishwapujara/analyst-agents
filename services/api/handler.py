@@ -14,6 +14,7 @@ nothing will ever process.
 
 import json
 
+from services import common
 from services.common import (SCHEMA_VERSION, TERMINAL, cache_key, clients, env, from_dynamo, now, release,
                              run_key, table, update_run)
 
@@ -57,9 +58,10 @@ def submit(body: str | None) -> dict:
     if hit and int(hit.get("expires_at", 0)) > now():
         table().put_item(Item={**record, "status": "done", "stage": "done", "message": "answered from the cache",
                                "cached_from": hit["run_id"], "release": release(),
-                               **{k: hit[k] for k in ("sentence", "report_key", "report_files") if k in hit}})
+                               **common.answer_fields(common.read_answer(hit)),
+                               **{k: hit[k] for k in ("report_key", "report_files") if k in hit}})
         print(json.dumps({"run_id": run_id, "event": "cache_hit", "cached_from": hit["run_id"]}))
-        return respond(200, {"run_id": run_id, "status": "done", "cached": True, "sentence": hit.get("sentence"),
+        return respond(200, {"run_id": run_id, "status": "done", "cached": True, "sentence": common.read_answer(hit),
                              "check": f"GET /runs/{run_id}"})
 
     table().put_item(Item={**record, "status": "queued", "stage": "queued", "message": "waiting in the queue",
@@ -80,9 +82,11 @@ def status(run_id: str) -> dict:
     if not item:
         return respond(404, {"error": f"no run {run_id}"})
     run = from_dynamo(item)
-    body = {k: run.get(k) for k in ("run_id", "status", "stage", "message", "question", "reason", "sentence",
+    body = {k: run.get(k) for k in ("run_id", "status", "stage", "message", "question", "reason",
                                     "used", "attempt", "resumed_from", "cached_from", "release", "models",
                                     "created_at", "updated_at") if run.get(k) is not None}
+    if common.read_answer(run) is not None:
+        body["sentence"] = common.read_answer(run)     # the API's own field name doesn't change (7.7)
     if run.get("status") == "done" and run.get("report_key"):
         body["report_url"] = clients()["s3"].generate_presigned_url(
             "get_object", Params={"Bucket": env("REPORTS_BUCKET"), "Key": run["report_key"]},

@@ -267,3 +267,72 @@ Each entry: **what we did → what happened → the lesson.**
   - Measure with real work. A synthetic cold-start test can miss the expensive part.
   - A fake in a test hides the contract it replaces: assert what the fake was *called with*.
   - Never filter deploy output for success. Check the exit code, or look for the resource.
+
+## Phase 7: CI/CD
+
+### 1. Pipeline, OIDC, canary (7.1–7.6)
+- **Did:**
+  - **7.1:** ruff with bug-catching rules only (F, E4/E7/E9, B): 18 findings, fixed or justified. Plus Terraform fmt/validate in CI.
+  - **7.2:** `infra/ci`: GitHub OIDC plus plan and deploy roles.
+  - **7.3:** `plan.yml` comments `terraform plan` on PRs; `deploy.yml` runs on merge.
+  - **7.4:** `gate.py`.
+  - **7.5:** `promote.sh` (the same image, copied).
+  - **7.6:** the orchestrator gets versions and a `live` alias; `canary.py`.
+  - ADR-27.
+- **Happened:**
+  - **CodeDeploy refused:** `SubscriptionRequiredException`, because AWS's free plan doesn't include it. A Lambda canary is just alias weights, so `canary.py` does the same steps itself: pre-traffic check, 10%, watch the alarm, promote or roll back.
+  - **The first PR's plan job couldn't log in to AWS** ("Not authorized to perform sts:AssumeRoleWithWebIdentity"). This repo's OIDC tokens use GitHub's immutable subject, `repo:Vishwapujara@145979397/analyst-agents@1498072885:...`, not the commonly documented `repo:Owner/repo:...`. Found with `gh api .../actions/oidc/customization/sub`. The trust now uses the exact form, which is also rename-proof.
+  - **Moved the alarm email into SSM,** so CI doesn't need it: the plan showed "No changes".
+  - **Copying the Groq key to prod was blocked** by the safety check. Right call: the user sets secrets themselves.
+  - **Merging PR #18 needs the user's click** (also blocked for me), so 7.7 and 7.8 were run with the same scripts from the laptop. A deploy publishes a version without moving the alias, so the release steps are identical.
+- **Lesson:**
+  - Read the real token claims before writing a trust policy.
+  - When a managed service isn't available, find the primitive it's built on.
+
+### 2. Releases under load, a field rename, and the two "done when" proofs (7.7, 7.8)
+- **7.8, release mid-run:** 4 runs started, then version 2 released while 2 were in progress. 2 were served by v1 and 2 by v2, all done on attempt 1. Then a **rollback mid-run** (v2 → v1): a mix of versions, all done.
+- **7.7, `sentence` → `answer` in the run record, over three releases with a canary each:**
+  - First, the wrong way, as a test of mixed versions: renaming in one release loses answers in both directions (canary: old writer, new reader; rollback: new writer, old reader).
+  - **R1 expand** (v3): write both, read either.
+  - **R2 migrate** (v4): the backfill copied 51 records and cache entries (conditional writes, rerunnable); read `answer` only.
+  - **R3 contract** (v5): write `answer` only.
+  - Then a **mid-run rollback R3 → R2**: all runs done. The API reads an R3-only record and a backfilled pre-R1 record correctly.
+  - **A slip:** the R3 deploy went ahead with 2 failing tests. My command checked `grep`'s exit code, not pytest's. Both tests still asserted R2 behavior; the code was right. The same happened once with the canary's exit code behind `tail`. From here: capture the real exit code (`cmd > log; echo $?`), never through a pipe.
+  - **A missed reader:** the canary's own log line read `sentence`. Scripts are readers too.
+- **Broken version** (throwaway branch, never merged): an orchestrator that raises on every run, deployed to dev as v6. The canary's **pre-traffic check failed**, the alias never moved (live stayed on v5), exit code 1, so CI would stop.
+- **Bad prompt** (throwaway branch, never merged): one Analyst line changed to "round every number to the nearest thousand". Deployed to dev, the evaluator scored **0.2 (1/5)** and the gate **blocked** it (exit 1). **But the rows say why:** all 4 failures were Groq **429s**, because the free tier's daily limit was used up after a long day of test runs. The prompt never got the chance to be wrong, so the test is **inconclusive**. It gets rerun when the limit resets. The gate now says whether it blocked for wrong answers or for unmeasured ones (both block). The test still found two bugs:
+  - **The gate hung.** It called the evaluator synchronously; the call ran 8 minutes with nothing on the wire, the connection was silently dropped, and the gate kept waiting. Now it starts the evaluator asynchronously and reads the `eval_finished` log line.
+  - **The evaluator's log showed `'Collector' object has no attribute '_on_ending'`.** My span collector didn't inherit from OpenTelemetry's `SpanProcessor`, and this SDK calls a hook the base class provides. It now inherits.
+- **Lesson:**
+  - Long synchronous calls across the internet are fragile: start the work, then poll for the result.
+  - Implement interfaces by inheriting from them, not by copying their method names.
+  - Read the failing rows before claiming a result: "blocked" isn't "blocked for the reason you tested".
+
+### 3. Dev switches to OpenRouter for the first merge deploy (temporary)
+
+- **Did:** a new pipeline variable, `model_profile` (default `cloud` = Groq). Dev sets `eval`: the same `gpt-oss-120b` on OpenRouter, pinned to DeepInfra, with the dev key capped at $1. Prod stays on Groq.
+- **Happened:**
+  - **Before merging, I checked the quota instead of guessing.** One tiny request per key read Groq's rate-limit headers: the limit is **100 requests a day**, with **42–43 left**. Dev and prod share that pool, because both keys are on one Groq account.
+  - **One deploy asks 7 questions:** the dev canary (1), the gate (5) and the prod canary (1). Each question makes several model calls, so 42 requests is too tight. The bad-prompt rerun needs more on top.
+  - **Shrinking the gate would have weakened it.** With 3 questions, a single wrong answer is 67%, below the 80% bar. So the provider changed, not the test.
+  - **Prod's OpenRouter slot holds only a placeholder** from Phase 3, not a key. So only dev switched. Prod's single canary question fits in Groq's remaining requests.
+- **Lesson:**
+  - Look up a free tier's limits in its own response headers, not in old notes. The config's comment said "~200K tokens a day", but requests ran out first.
+  - Give a temporary setting a date and say how to undo it, right where it's set.
+
+### 4. The first automatic deploy (merge of #18)
+
+- **Did:** merged #18 into `main`. The deploy workflow started by itself.
+- **Happened:**
+  - **Dev passed end to end in 10 min:**
+    - build and apply
+    - canary: released version 9; the pre-traffic check answered "19,627 orders in 2010"; 10% of runs for 120 s; promoted (live 5 → 9)
+    - gate: **5/5 (1.00)** on OpenRouter; PASS
+  - **Prod failed in 40 s, before changing anything.** The image copy looked for tag `4497ab9`, but dev had pushed `4497ab9-dirty-20270101140536`.
+    - **Cause:** the Terraform lock files held provider checksums for macOS only. `terraform init` on GitHub's Linux runner added the Linux checksum, so the checkout counted as changed, and `deploy.sh` tagged the image "dirty".
+    - **Fix:** the lock files now carry both platforms' checksums (`terraform providers lock -platform=linux_amd64 -platform=darwin_arm64`). In CI, `deploy.sh` now refuses a changed checkout and names the files, instead of silently renaming the tag.
+  - **My slip:** I suggested `gh pr merge 18 --delete-branch` so that #19 (stacked on #18) would move to `main`. GitHub **closed** #19 instead. Fixed by pushing the old base branch back, reopening #19, retargeting it to `main`, then deleting the base again.
+- **Lesson:**
+  - A lock file written on one OS is incomplete for another. Lock every platform that runs Terraform.
+  - A script that quietly adapts (here, a "dirty" tag) hides a CI problem until a later job trips on it. In CI, fail loudly instead.
+  - Merge a stacked PR's base without deleting the branch, or retarget the PR first.
