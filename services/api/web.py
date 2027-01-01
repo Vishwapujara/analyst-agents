@@ -95,21 +95,55 @@ def my_runs(me: dict) -> dict:
     return respond(200, {"runs": [_summary(from_dynamo(i)) for i in r.get("Items", [])]})
 
 
+# Only questions that reached the model count toward a limit: answers from the
+# cache and questions the rules turn away cost the model provider nothing.
+USED_MODEL = "attribute_not_exists(cached_from) AND #s <> :ca"
+
+
+def _midnight() -> int:
+    return int(datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+
+
+def _count(**query) -> int:
+    n, start = 0, None
+    while True:
+        r = table().query(Select="COUNT", **query, **({"ExclusiveStartKey": start} if start else {}))
+        n += int(r.get("Count", 0))
+        start = r.get("LastEvaluatedKey")
+        if not start:
+            return n
+
+
 def asked_today(sub: str) -> int:
-    start = int(datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-    r = table().query(IndexName="by_owner", KeyConditionExpression="#o = :o AND created_at >= :t",
-                      ExpressionAttributeNames={"#o": "owner"},
-                      ExpressionAttributeValues={":o": sub, ":t": start}, Select="COUNT")
-    return int(r.get("Count", 0))
+    """This user's questions today (UTC) that used the model."""
+    return _count(IndexName="by_owner", KeyConditionExpression="#o = :o AND created_at >= :t",
+                  FilterExpression=USED_MODEL, ExpressionAttributeNames={"#o": "owner", "#s": "status"},
+                  ExpressionAttributeValues={":o": sub, ":t": _midnight(), ":ca": "cant_answer"})
+
+
+def site_asked_today() -> int:
+    """Every web user's questions today (UTC) that used the model. API-key runs (canary, gate) don't count."""
+    return _count(IndexName="by_day", KeyConditionExpression="#d = :d AND created_at >= :t",
+                  FilterExpression=f"attribute_exists(#o) AND {USED_MODEL}",
+                  ExpressionAttributeNames={"#d": "day", "#o": "owner", "#s": "status"},
+                  ExpressionAttributeValues={":d": day(), ":t": _midnight(), ":ca": "cant_answer"})
 
 
 def ask(me: dict, body: str | None) -> dict:
+    """Anyone can sign up (Phase 9), so two limits protect the model provider's free daily quota:
+    one per user, and one for the whole site, which leaves room for the deploy's canary and gate.
+    Admins have neither."""
     from services.api.handler import submit
-    limit = int(os.environ.get("WEB_DAILY_LIMIT", "20"))
-    used = asked_today(me["sub"])
-    if used >= limit:
-        return respond(429, {"error": f"you've asked {used} questions today, the daily limit; it resets at "
-                                      "midnight UTC", "limit": limit})
+    if not me["admin"]:
+        limit = int(os.environ.get("WEB_DAILY_LIMIT", "3"))
+        used = asked_today(me["sub"])
+        if used >= limit:
+            return respond(429, {"error": f"you've asked {used} new questions today, the daily limit; it resets at "
+                                          "midnight UTC", "limit": limit})
+        site_limit = int(os.environ.get("WEB_SITE_DAILY_LIMIT", "15"))
+        if site_asked_today() >= site_limit:
+            return respond(429, {"error": "the site has answered all the new questions it can today (it runs on a "
+                                          "free model tier); it resets at midnight UTC", "limit": site_limit})
     return submit(body, owner={"owner": me["sub"], "owner_email": me["email"] or ""})
 
 

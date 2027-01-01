@@ -87,8 +87,14 @@ variable "site_origin" {
 
 variable "web_daily_limit" {
   type        = number
-  default     = 20
-  description = "Phase 9: questions each web user may ask per day (UTC); protects the model provider's free quota"
+  default     = 3
+  description = "Phase 9: new questions (ones that reach the model) each web user may ask per day (UTC); admins are exempt"
+}
+
+variable "web_site_daily_limit" {
+  type        = number
+  default     = 15
+  description = "Phase 9: new questions all web users together may ask per day (UTC). Groq's free tier allows 100 model requests a day across dev and prod, a question uses ~3-7, and the deploy's canary and gate need some"
 }
 
 variable "nightly_eval" {
@@ -205,10 +211,11 @@ resource "aws_lambda_function" "api" {
       DATA_VERSION   = "v1" # part of the cache key (4.9)
       MPLCONFIGDIR   = "/tmp/mpl"
       # Phase 9, the web app
-      ALLOWED_ORIGIN  = var.site_origin
-      WEB_DAILY_LIMIT = tostring(var.web_daily_limit)
-      DASHBOARD       = local.prefix
-      SPANS_LOG_GROUP = var.spans_log_group
+      ALLOWED_ORIGIN       = var.site_origin
+      WEB_DAILY_LIMIT      = tostring(var.web_daily_limit)
+      WEB_SITE_DAILY_LIMIT = tostring(var.web_site_daily_limit)
+      DASHBOARD            = local.prefix
+      SPANS_LOG_GROUP      = var.spans_log_group
     }
   }
   depends_on = [aws_cloudwatch_log_group.fn]

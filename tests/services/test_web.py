@@ -1,6 +1,7 @@
 """The web app's routes (Phase 9): moto DynamoDB with the real indexes, moto S3, fake ops clients."""
 
 import json
+import time
 from datetime import datetime, timezone
 
 import boto3
@@ -8,6 +9,7 @@ import pytest
 
 from services.api import handler as api
 from services.api import web
+from services.common import cache_key
 from tests.services.fakes import FakeSQS
 
 ALICE = {"sub": "u-alice", "email": "alice@example.com"}
@@ -67,6 +69,32 @@ def test_the_daily_limit_stops_the_next_question(aws):
     code, body, _ = call(ALICE, "POST", "runs", {"question": "One more?"})
     assert code == 429 and body["limit"] == 3
     assert call(BOB, "POST", "runs", {"question": "How many orders in 2010?"})[0] == 202   # per user
+
+
+def test_only_questions_that_reach_the_model_count(aws):
+    ddb, _, _ = aws
+    for year in (2009, 2010):
+        assert call(ALICE, "POST", "runs", {"question": f"How many orders in {year}?"})[0] == 202
+    for _ in range(3):   # turned away by the rules: 0 model calls
+        assert call(ALICE, "POST", "runs", {"question": "What was our profit margin in 2011?"})[0] == 200
+    ddb.put_item(Item={**cache_key("How many orders in 2011?"), "run_id": "run-old", "answer": "19,627",
+                       "expires_at": int(time.time()) + 3600})
+    for _ in range(3):   # answered from the cache
+        code, body, _ = call(ALICE, "POST", "runs", {"question": "How many orders in 2011?"})
+        assert code == 200 and body["cached"]
+    assert web.asked_today("u-alice") == 2
+    assert call(ALICE, "POST", "runs", {"question": "How many customers in 2011?"})[0] == 202   # the 3rd
+
+
+def test_the_site_wide_limit_covers_every_user_but_not_admins_or_the_api_key(aws, monkeypatch):
+    monkeypatch.setenv("WEB_SITE_DAILY_LIMIT", "2")
+    assert api.submit(json.dumps({"question": "How many orders in 2009?"}))["statusCode"] == 202   # canary/gate
+    assert call(ALICE, "POST", "runs", {"question": "How many orders in 2010?"})[0] == 202
+    assert call(BOB, "POST", "runs", {"question": "How many orders in 2011?"})[0] == 202
+    code, body, _ = call(BOB, "POST", "runs", {"question": "How many customers in 2011?"})
+    assert code == 429 and body["limit"] == 2 and "site" in body["error"]
+    for _ in range(4):
+        assert call(ADMIN, "POST", "runs", {"question": "How many customers in 2010?"})[0] == 202
 
 
 def test_no_signed_in_user_is_refused(aws):
