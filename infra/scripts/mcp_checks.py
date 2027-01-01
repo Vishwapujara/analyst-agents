@@ -85,7 +85,7 @@ def check_trace():
     time.sleep(15)                                  # logs reach CloudWatch a few seconds late
     seen = {fn: find(fn, tid, since) if tid else 0 for fn in ("sandbox", "catalog", "storage")}
     results["trace"] = {"run_id": run_id, "status": r["status"], "seconds": int(time.time() - t) - 15,
-                        "sentence": r.get("sentence"), "report_key": r.get("report_key"), "trace_id": tid,
+                        "sentence": (r.get("answer") or r.get("sentence")), "report_key": r.get("report_key"), "trace_id": tid,
                         "log_lines_with_trace": seen,
                         "pass": r["status"] == "done" and bool(tid) and all(seen.values())}
     print("5.3", json.dumps(results["trace"]))

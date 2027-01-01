@@ -23,8 +23,11 @@ def test_the_wrong_way_renaming_in_one_release_loses_answers_both_ways():
 R1_READER = lambda item: item.get("answer") or item.get("sentence")   # noqa: E731
 
 
+R2_WRITER = lambda text: {"answer": text, "sentence": text}   # noqa: E731  R1 and R2 wrote both
+
+
 def test_migrate_reads_only_answer_and_works_with_r1_both_ways():
-    written = common.answer_fields("It was 1.")                       # R2 still writes both
+    written = R2_WRITER("It was 1.")
     assert R1_READER(written) == "It was 1."                           # rollback to R1
     assert OLD_READER(written) == "It was 1."                          # even to before R1
     assert common.read_answer({"answer": "It was 2.", "sentence": "It was 2."}) == "It was 2."  # R1 wrote it

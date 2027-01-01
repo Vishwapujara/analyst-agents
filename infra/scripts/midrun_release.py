@@ -83,7 +83,7 @@ def main() -> int:
         time.sleep(5)
     time.sleep(20)
     rows = [{"run_id": i, "status": status(i)["status"], "attempt": int(status(i).get("attempt", 0)),
-             "served_by": served_by(i, since), "sentence": str(status(i).get("sentence"))[:70]} for i in ids]
+             "served_by": served_by(i, since), "sentence": str(status(i).get("answer"))[:70]} for i in ids]
     for r in rows:
         print(json.dumps(r))
     ok = all(r["status"] == "done" for r in rows)

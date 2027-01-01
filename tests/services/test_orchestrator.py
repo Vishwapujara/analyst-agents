@@ -60,7 +60,7 @@ def test_a_run_is_answered_reported_and_cached(env, monkeypatch):
     assert "lease_shard" not in r
     assert env.s3.objects[("reports", "reports/r1/report.md")] == b"# Report"
     hit = env.table.get_item(Key=common.cache_key("  q? ")).get("Item")     # normalized
-    assert hit["run_id"] == "r1" and hit["sentence"] == "It was 1."
+    assert hit["run_id"] == "r1" and hit["answer"] == "It was 1."
 
 
 def test_a_duplicate_message_is_processed_once(env, monkeypatch):
