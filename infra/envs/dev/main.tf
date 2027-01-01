@@ -1,5 +1,6 @@
 # The dev environment: calls the shared modules in ../../modules with env = "dev".
-# Modules: storage (3.2), runs_table (3.3), iam (3.4), pipeline (4), network, sandbox, mcp_servers (5).
+# Modules: storage (3.2), runs_table (3.3), iam (3.4), pipeline (4), network, sandbox, mcp_servers (5),
+# monitoring (6), web and auth (Phase 9: the web app and its sign-in).
 
 terraform {
   required_version = ">= 1.10"
@@ -64,7 +65,10 @@ module "pipeline" {
   sandbox_function      = module.sandbox.function_name
   mcp_urls              = module.mcp_servers.urls
   spans_log_group       = "/analyst-agents/${local.env}/spans" # module.monitoring creates it (avoids a cycle)
-  chaos_enabled         = true                                 # the break-it tests (4.11); never in prod
+  web                   = true                                 # Phase 9: the web app: its routes, sign-in and origin
+  user_pool_arn         = module.auth.user_pool_arn            # Phase 9: the web app's sign-in
+  site_origin           = trimsuffix(module.web.url, "/")
+  chaos_enabled         = true # the break-it tests (4.11); never in prod
   force_destroy         = true
 }
 
@@ -121,6 +125,18 @@ module "iam" {
   runs_table_arn     = module.runs_table.arn
 }
 
+# Phase 9: the web app (web/) and its sign-in
+module "web" {
+  source = "../../modules/web"
+  env    = local.env
+}
+
+module "auth" {
+  source   = "../../modules/auth"
+  env      = local.env
+  site_url = module.web.url
+}
+
 output "buckets" {
   value = module.storage.bucket_names
 }
@@ -175,4 +191,16 @@ output "evaluator_function" {
 
 output "dlq_url" {
   value = module.pipeline.dlq_url
+}
+
+output "web" {
+  value = {
+    url             = module.web.url
+    bucket          = module.web.bucket
+    distribution_id = module.web.distribution_id
+    api_base_url    = module.pipeline.api_base_url
+    user_pool_id    = module.auth.user_pool_id
+    client_id       = module.auth.client_id
+    auth_domain     = module.auth.domain
+  }
 }

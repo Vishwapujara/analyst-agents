@@ -5,6 +5,7 @@
                       unanswerable question (the cheap input rules, no queue, no model)
     GET  /runs/{id}   -> the run's status and stage; when done, a report link that
                       expires after an hour (presigned URL)
+    /web/...          the web app's routes, signed in with Cognito (Phase 9): services/api/web.py
 
 The order on submit matters (design 0.5, "lost message"): the record is written,
 then the message is sent, and only then is the run ID returned. If sending fails,
@@ -13,6 +14,7 @@ nothing will ever process.
 """
 
 import json
+import os
 
 from services import common
 from services.common import (SCHEMA_VERSION, TERMINAL, cache_key, clients, env, from_dynamo, now, release,
@@ -23,11 +25,15 @@ LINK_SECONDS = 3600
 
 
 def respond(status: int, body: dict) -> dict:
-    return {"statusCode": status, "headers": {"Content-Type": "application/json"},
-            "body": json.dumps(body, indent=2)}
+    headers = {"Content-Type": "application/json"}
+    if os.environ.get("ALLOWED_ORIGIN"):      # the web app (Phase 9): the browser may read the answer
+        headers |= {"Access-Control-Allow-Origin": os.environ["ALLOWED_ORIGIN"], "Vary": "Origin"}
+    return {"statusCode": status, "headers": headers, "body": json.dumps(body, indent=2)}
 
 
-def submit(body: str | None) -> dict:
+def submit(body: str | None, owner: dict | None = None) -> dict:
+    """owner: {"owner": <Cognito user ID>, "owner_email": ...} for the web app's runs (Phase 9)."""
+    from services.api.web import day
     from agents.pipeline import new_run_id
     from rules import switch
     from rules.classifier import classify
@@ -43,7 +49,7 @@ def submit(body: str | None) -> dict:
 
     run_id = new_run_id()
     record = {**run_key(run_id), "run_id": run_id, "question": question, "created_at": now(),
-              "updated_at": now(), "schema_version": SCHEMA_VERSION}
+              "updated_at": now(), "schema_version": SCHEMA_VERSION, "day": day(), **(owner or {})}
 
     early = classify(question).early_exit if switch.enabled() else None
     if early is not None:   # clearly unanswerable: answered here, never queued
@@ -102,4 +108,7 @@ def handler(event, context=None) -> dict:
         return submit(event.get("body"))
     if method == "GET" and event.get("resource") == "/runs/{id}":
         return status((event.get("pathParameters") or {}).get("id", ""))
+    if event.get("resource") == "/web/{proxy+}":
+        from services.api import web
+        return web.route(event)
     return respond(404, {"error": "not found"})

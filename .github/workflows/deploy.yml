@@ -1,7 +1,9 @@
 # Phase 7: every merge to main is deployed by itself, safely.
 #
-#   dev:  build the image (tagged with the commit) → apply → canary (7.6) → accuracy gate (7.4)
-#   prod: only if dev passed (7.5) → copy THE SAME image → apply → canary
+#   dev:  build the image (tagged with the commit) and the web app → apply → canary (7.6)
+#         → accuracy gate (7.4) → publish the web app
+#   prod: only if dev passed (7.5), and after the owner approves → copy THE SAME image
+#         → apply → canary → publish THE SAME web build
 #
 # AWS credentials come from OIDC (7.2): the deploy role trusts only this repo's
 # "dev" and "prod" GitHub environments, which only the main branch may use.
@@ -46,6 +48,22 @@ jobs:
           aws-region: us-east-1
       - id: tag
         run: echo "tag=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v5           # the web app (Phase 9), built once for every environment
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the web app
+        working-directory: web
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 7
       - name: Build, push, apply
         run: |
           terraform -chdir=infra/envs/dev init -input=false > /dev/null
@@ -54,6 +72,8 @@ jobs:
         run: uv run --locked python infra/scripts/canary.py dev --wait 120
       - name: Accuracy gate (blocks prod unless all 5 are right)
         run: uv run --locked python infra/scripts/gate.py dev --min 1.0
+      - name: Publish the web app
+        run: bash infra/scripts/deploy_web.sh dev web/dist
 
   prod:
     needs: dev
@@ -81,3 +101,9 @@ jobs:
           bash infra/scripts/promote.sh prod ${{ needs.dev.outputs.tag }}
       - name: Canary release of the orchestrator
         run: uv run --locked python infra/scripts/canary.py prod --wait 300
+      - uses: actions/download-artifact@v4   # the web build dev tested, not a rebuild
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Publish the web app
+        run: bash infra/scripts/deploy_web.sh prod web/dist
