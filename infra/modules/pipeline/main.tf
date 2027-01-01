@@ -242,7 +242,7 @@ resource "aws_lambda_alias" "live" {
 # It has no actions: the canary script reads it.
 resource "aws_cloudwatch_metric_alarm" "canary" {
   alarm_name          = "${local.prefix}-orchestrator-canary-errors"
-  alarm_description   = "Errors through the live alias during a release: CodeDeploy rolls back."
+  alarm_description   = "Errors through the live alias during a release: infra/scripts/canary.py rolls back."
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = aws_lambda_function.orchestrator.function_name, Resource = "${aws_lambda_function.orchestrator.function_name}:live" }

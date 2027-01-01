@@ -69,7 +69,8 @@ jobs:
         with:
           terraform_version: 1.17.2
           terraform_wrapper: false
-      - uses: docker/setup-buildx-action@v3
+      - name: skopeo (copies the image without changing its digest)
+        run: command -v skopeo || (sudo apt-get update -qq && sudo apt-get install -y -qq skopeo)
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}

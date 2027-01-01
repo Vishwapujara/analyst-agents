@@ -18,10 +18,23 @@ terraform -chdir="$DIR" apply -auto-approve -input=false \
   -target=module.pipeline.aws_ecr_repository.this -var "image_tag=${TAG}" > /dev/null
 
 echo "== 2. copy ${TAG} from dev to ${ENV}"
-aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY" > /dev/null
-if ! aws ecr describe-images --repository-name "analyst-agents-${ENV}" --image-ids "imageTag=${TAG}" > /dev/null 2>&1; then
-  docker buildx imagetools create --tag "${REGISTRY}/analyst-agents-${ENV}:${TAG}" "${REGISTRY}/analyst-agents-dev:${TAG}"
+# skopeo copies the manifest as it is. (Jan 1, 2027: `docker buildx imagetools
+# create` wrapped it in a multi-platform index, which Lambda rejects, and which
+# has a different digest.) The check below holds the script to "same digest".
+SRC="${REGISTRY}/analyst-agents-dev:${TAG}"
+DST="${REGISTRY}/analyst-agents-${ENV}:${TAG}"
+digest() { aws ecr describe-images --repository-name "$1" --image-ids "imageTag=${TAG}" \
+  --query 'imageDetails[0].imageDigest' --output text 2>/dev/null || true; }
+if [ -z "$(digest "analyst-agents-${ENV}")" ]; then
+  aws ecr get-login-password --region "$REGION" | skopeo login --username AWS --password-stdin "$REGISTRY" > /dev/null
+  skopeo copy --preserve-digests "docker://${SRC}" "docker://${DST}"
 fi
+WANT=$(digest analyst-agents-dev); GOT=$(digest "analyst-agents-${ENV}")
+if [ "$WANT" != "$GOT" ]; then
+  echo "refusing: ${ENV} has ${TAG} as ${GOT}, but dev tested ${WANT}" >&2
+  exit 1
+fi
+echo "   same digest: ${GOT}"
 
 echo "== 3. apply"
 echo "image_tag = \"${TAG}\"" > "${DIR}/image_tag.auto.tfvars"
