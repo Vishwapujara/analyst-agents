@@ -33,3 +33,13 @@ def test_migrate_reads_only_answer_and_works_with_r1_both_ways():
 
 def test_nothing_is_written_for_a_run_without_an_answer():
     assert common.answer_fields(None) == {}
+
+
+R2_READER = lambda item: item.get("answer")       # noqa: E731
+
+
+def test_contract_writes_only_answer_and_a_rollback_to_r2_or_r1_still_reads_it():
+    written = common.answer_fields("It was 1.")
+    assert written == {"answer": "It was 1."}
+    assert R2_READER(written) == R1_READER(written) == "It was 1."
+    assert OLD_READER(written) is None     # the only version it can't go back to: before R1, as planned

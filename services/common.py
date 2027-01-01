@@ -47,7 +47,7 @@ def clients():
 #   R2 migrate   backfill `answer` into old records (infra/scripts/backfill_answer.py);
 #                read `answer` only
 #   R3 contract  stop writing `sentence`
-WRITE_ANSWER_AS = ("answer", "sentence")      # R1
+WRITE_ANSWER_AS = ("answer",)      # R3 (contract); R1 and R2 wrote ("answer", "sentence")
 
 
 def answer_fields(text: str | None) -> dict:
