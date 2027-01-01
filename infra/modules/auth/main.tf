@@ -1,8 +1,10 @@
 # Phase 9: sign-in for the web app (Amazon Cognito).
 #
-# Invited users only: nobody can sign up. An admin creates each account
-# (infra/scripts/web_user.sh); Cognito emails a temporary password.
-# Members of the "admins" group also see the Ops page.
+# Anyone can sign up with an email address, which Cognito verifies with a code
+# before the account works. The model provider's free quota is protected by
+# daily limits in the API (per user and for the whole site), not by who can
+# sign up. Admins are still created by hand (infra/scripts/web_user.sh) and put
+# in the "admins" group, which also sees the Ops page.
 #
 # The browser signs in through Cognito's hosted page (OAuth 2.0 authorization
 # code + PKCE; the app client has no secret, because a browser can't keep one)
@@ -35,7 +37,7 @@ resource "aws_cognito_user_pool" "this" {
   user_pool_tier = "LITE"
 
   admin_create_user_config {
-    allow_admin_create_user_only = true # invited users only
+    allow_admin_create_user_only = false # self sign-up, with a verified email
     invite_message_template {
       email_subject = "Your analyst-agents account"
       email_message = "Your analyst-agents account is ready. Username: {username} Temporary password: {####} You'll choose a new password when you first sign in."
@@ -44,7 +46,13 @@ resource "aws_cognito_user_pool" "this" {
   }
 
   username_attributes      = ["email"]
-  auto_verified_attributes = ["email"]
+  auto_verified_attributes = ["email"] # a code is emailed at sign-up; unverified accounts can't sign in
+
+  verification_message_template {
+    default_email_option = "CONFIRM_WITH_CODE"
+    email_subject        = "Your analyst-agents verification code"
+    email_message        = "Your analyst-agents verification code is {####}"
+  }
 
   password_policy {
     minimum_length                   = 12
