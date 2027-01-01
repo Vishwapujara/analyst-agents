@@ -399,3 +399,9 @@ Each entry: **what we did → what happened → the lesson.**
 - **Lesson:**
   - Check an account's quotas before load-testing. The first limit may be the platform's, not your code's.
   - A fix the platform doesn't offer still goes in the review, with what covers the gap instead.
+
+### 2. Dev back on Groq's free tier
+
+- **Did:** removed dev's temporary `model_profile = "eval"`. Dev uses the default `cloud` profile again (Groq's free tier, $0), like prod.
+- **Happened:** the OpenRouter period covered 3 automatic deploys and 3 bad-change tests: about 20 questions for **$0.0106** in total. Groq had 70 of its 100 daily requests left at the switch.
+- **Lesson:** a provider switch in this design is one Terraform line, because the model choice lives in `config/models.yaml` profiles, not in code.
