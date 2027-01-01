@@ -102,9 +102,13 @@ class FakeCloudWatch:
 
 
 class FakeLogs:
-    def filter_log_events(self, logGroupName, filterPattern, startTime):
+    """Two pages, oldest first, like CloudWatch: the latest evaluation is on the last page."""
+    def filter_log_events(self, logGroupName, filterPattern, startTime, nextToken=None):
+        old = {"event": "eval_finished", "accuracy": 1.0, "correct": 5, "total": 5, "release": "old", "rows": []}
         e = {"event": "eval_finished", "accuracy": 0.8, "correct": 4, "total": 5, "release": "abc",
              "rows": [{"id": "q17", "correct": False, "detail": "failed: rejected"}, {"id": "q03", "correct": True}]}
+        if nextToken is None:
+            return {"events": [{"timestamp": 1798700000000, "message": "INFO " + json.dumps(old)}], "nextToken": "p2"}
         return {"events": [{"timestamp": 1798800000000, "message": "2027-01-01 INFO " + json.dumps(e)}]}
 
 

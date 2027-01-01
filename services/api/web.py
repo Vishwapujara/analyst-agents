@@ -230,12 +230,19 @@ def ops() -> dict:
                 "canary": [{"version": v, "share": round(w * 100)} for v, w in weights.items()]}
 
     def latest_eval():
-        r = c["logs"].filter_log_events(logGroupName=f"/aws/lambda/{prefix}-evaluator",
-                                        filterPattern='"eval_finished"',
-                                        startTime=int((time.time() - EVAL_LOOKBACK_S) * 1000))
-        events = r.get("events", [])
+        # Results come oldest first, in pages (some empty): read to the end, keep the last
+        events, kwargs = [], {}
+        for _ in range(20):
+            r = c["logs"].filter_log_events(logGroupName=f"/aws/lambda/{prefix}-evaluator",
+                                            filterPattern='"eval_finished"',
+                                            startTime=int((time.time() - EVAL_LOOKBACK_S) * 1000), **kwargs)
+            events += r.get("events", [])
+            if not r.get("nextToken"):
+                break
+            kwargs = {"nextToken": r["nextToken"]}
         if not events:
             return None
+        events.sort(key=lambda e: e["timestamp"])
         msg = events[-1]["message"]
         e = json.loads(msg[msg.index("{"):])
         return {"accuracy": e["accuracy"], "correct": e["correct"], "total": e["total"], "release": e.get("release"),

@@ -129,9 +129,9 @@ data "aws_iam_policy_document" "submit" {
     resources = [local.queue_arn, "${local.queue_arn}-dlq"]
   }
   statement {
-    sid       = "OpsAlarms"
+    sid       = "OpsAlarms" # read-only; listing by name prefix can't be scoped to alarm ARNs (tried: AccessDenied)
     actions   = ["cloudwatch:DescribeAlarms"]
-    resources = ["arn:aws:cloudwatch:${var.region}:${var.account_id}:alarm:${local.prefix}-*"]
+    resources = ["*"]
   }
   statement {
     sid       = "OpsRelease"
