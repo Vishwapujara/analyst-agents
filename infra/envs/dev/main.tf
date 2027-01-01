@@ -61,7 +61,6 @@ module "pipeline" {
   sweeper_role_arn      = module.iam.role_arns["sweeper"]
   evaluator_role_arn    = module.iam.role_arns["evaluator"]
   nightly_eval          = true
-  model_profile         = "eval" # TEMPORARY (Jan 1, 2027): OpenRouter for the first merge deploy + bad-prompt test; Groq's 100 requests a day were used up. Remove to go back to Groq.
   sandbox_function      = module.sandbox.function_name
   mcp_urls              = module.mcp_servers.urls
   spans_log_group       = "/analyst-agents/${local.env}/spans" # module.monitoring creates it (avoids a cycle)
