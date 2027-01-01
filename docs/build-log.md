@@ -319,3 +319,20 @@ Each entry: **what we did → what happened → the lesson.**
 - **Lesson:**
   - Look up a free tier's limits in its own response headers, not in old notes. The config's comment said "~200K tokens a day", but requests ran out first.
   - Give a temporary setting a date and say how to undo it, right where it's set.
+
+### 4. The first automatic deploy (merge of #18)
+
+- **Did:** merged #18 into `main`. The deploy workflow started by itself.
+- **Happened:**
+  - **Dev passed end to end in 10 min:**
+    - build and apply
+    - canary: released version 9; the pre-traffic check answered "19,627 orders in 2010"; 10% of runs for 120 s; promoted (live 5 → 9)
+    - gate: **5/5 (1.00)** on OpenRouter; PASS
+  - **Prod failed in 40 s, before changing anything.** The image copy looked for tag `4497ab9`, but dev had pushed `4497ab9-dirty-20270101140536`.
+    - **Cause:** the Terraform lock files held provider checksums for macOS only. `terraform init` on GitHub's Linux runner added the Linux checksum, so the checkout counted as changed, and `deploy.sh` tagged the image "dirty".
+    - **Fix:** the lock files now carry both platforms' checksums (`terraform providers lock -platform=linux_amd64 -platform=darwin_arm64`). In CI, `deploy.sh` now refuses a changed checkout and names the files, instead of silently renaming the tag.
+  - **My slip:** I suggested `gh pr merge 18 --delete-branch` so that #19 (stacked on #18) would move to `main`. GitHub **closed** #19 instead. Fixed by pushing the old base branch back, reopening #19, retargeting it to `main`, then deleting the base again.
+- **Lesson:**
+  - A lock file written on one OS is incomplete for another. Lock every platform that runs Terraform.
+  - A script that quietly adapts (here, a "dirty" tag) hides a CI problem until a later job trips on it. In CI, fail loudly instead.
+  - Merge a stacked PR's base without deleting the branch, or retarget the PR first.
