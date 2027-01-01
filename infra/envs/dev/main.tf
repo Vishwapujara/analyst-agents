@@ -60,6 +60,7 @@ module "pipeline" {
   sweeper_role_arn      = module.iam.role_arns["sweeper"]
   evaluator_role_arn    = module.iam.role_arns["evaluator"]
   nightly_eval          = true
+  model_profile         = "eval" # TEMPORARY (Jan 1, 2027): OpenRouter for the first merge deploy + bad-prompt test; Groq's 100 requests a day were used up. Remove to go back to Groq.
   sandbox_function      = module.sandbox.function_name
   mcp_urls              = module.mcp_servers.urls
   spans_log_group       = "/analyst-agents/${local.env}/spans" # module.monitoring creates it (avoids a cycle)
@@ -95,17 +96,16 @@ module "mcp_servers" {
 }
 
 # Phase 6: metrics, alarms by email, a dashboard, and the spans' log group
-variable "alert_email" {
-  type        = string
-  sensitive   = true
-  description = "Where alarms go: set in the git-ignored local.auto.tfvars"
+# Where alarms go: kept in SSM (set once by CLI), so neither git nor CI holds it
+data "aws_ssm_parameter" "alert_email" {
+  name = "/analyst-agents/alert-email"
 }
 
 module "monitoring" {
   source      = "../../modules/monitoring"
   env         = local.env
   region      = local.region
-  alert_email = var.alert_email
+  alert_email = data.aws_ssm_parameter.alert_email.value
   queue_name  = element(split(":", module.pipeline.queue_arn), 5)
   dlq_name    = element(split(":", module.pipeline.dlq_arn), 5)
   depends_on  = [module.pipeline, module.sandbox, module.mcp_servers]
@@ -163,6 +163,14 @@ output "dashboard" {
 
 output "alarm_topic" {
   value = module.monitoring.topic_arn
+}
+
+output "orchestrator_function" {
+  value = module.pipeline.orchestrator_function
+}
+
+output "evaluator_function" {
+  value = module.pipeline.evaluator_function
 }
 
 output "dlq_url" {

@@ -209,7 +209,7 @@ def complete(
         except Exception as e:  # noqa: BLE001 - classified just below
             fatal = _fatal_cause(e)
             if fatal is not None:
-                raise fatal  # e.g. a missing test recording: retrying can't help
+                raise fatal from e  # e.g. a missing test recording: retrying can't help
             error = _classify(e)
             if not error.retryable or attempt == max_attempts:
                 break

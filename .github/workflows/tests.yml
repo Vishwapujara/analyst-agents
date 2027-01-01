@@ -1,6 +1,6 @@
 # Run the tests on every pull request and every push to main (moved forward
 # from Phase 7 step 7.1 to Phase 2, Dec 19, 2026: until then, tests ran only on
-# a laptop before each merge).
+# a laptop before each merge). Phase 7 (7.1) adds linting and Terraform checks.
 #
 # What runs here: everything that needs no data, no model and no macOS:
 # rules, Retriever, catalog search, model layer (scripted and recorded replies),
@@ -34,3 +34,31 @@ jobs:
         run: uv sync --locked
       - name: Run the tests
         run: uv run pytest -q -rs   # -rs lists every skipped test and why
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Lint (rules that catch bugs, pyproject.toml [tool.ruff])
+        run: uv run --locked ruff check .
+
+  terraform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+      - name: Format
+        run: terraform fmt -check -recursive infra
+      - name: Validate dev and prod (no AWS access needed)
+        run: |
+          for env in dev prod; do
+            terraform -chdir=infra/envs/$env init -backend=false -input=false >/dev/null
+            terraform -chdir=infra/envs/$env validate
+          done

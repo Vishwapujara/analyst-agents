@@ -105,13 +105,13 @@ def claim(run_id: str, now: float | None = None) -> tuple[int, dict]:
             raise
         item = get(run_id)
         if item is None:
-            raise NotClaimed("missing")
+            raise NotClaimed("missing") from None
         if item.get("status") in TERMINAL:
-            raise NotClaimed("finished")
+            raise NotClaimed("finished") from None
         if int(item.get("attempt", 0)) >= MAX_ATTEMPTS:
             fail_if_unchanged(item, f"gave up after {MAX_ATTEMPTS} attempts")
-            raise NotClaimed("exhausted")
-        raise NotClaimed("leased")       # another worker holds a live lease
+            raise NotClaimed("exhausted") from None
+        raise NotClaimed("leased") from None       # another worker holds a live lease
     item = r["Attributes"]
     return int(item["attempt"]), item
 

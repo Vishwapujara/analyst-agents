@@ -1,0 +1,82 @@
+# Phase 7: every merge to main is deployed by itself, safely.
+#
+#   dev:  build the image (tagged with the commit) → apply → canary (7.6) → accuracy gate (7.4)
+#   prod: only if dev passed (7.5) → copy THE SAME image → apply → canary
+#
+# AWS credentials come from OIDC (7.2): the deploy role trusts only this repo's
+# "dev" and "prod" GitHub environments, which only the main branch may use.
+# Model keys never reach GitHub: the gate runs the evaluator inside AWS.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:               # one release at a time, never cancelled halfway
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  dev:
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - uses: docker/setup-qemu-action@v3      # the functions run on arm64; GitHub's runners are x86
+      - uses: docker/setup-buildx-action@v3
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: us-east-1
+      - id: tag
+        run: echo "tag=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Build, push, apply
+        run: |
+          terraform -chdir=infra/envs/dev init -input=false > /dev/null
+          bash infra/scripts/deploy.sh dev
+      - name: Canary release of the orchestrator
+        run: uv run --locked python infra/scripts/canary.py dev --wait 120
+      - name: Accuracy gate (blocks prod below 0.8)
+        run: uv run --locked python infra/scripts/gate.py dev --min 0.8
+
+  prod:
+    needs: dev
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE }}
+          aws-region: us-east-1
+      - name: Same image, prod
+        run: |
+          terraform -chdir=infra/envs/prod init -input=false > /dev/null
+          bash infra/scripts/promote.sh prod ${{ needs.dev.outputs.tag }}
+      - name: Canary release of the orchestrator
+        run: uv run --locked python infra/scripts/canary.py prod --wait 300

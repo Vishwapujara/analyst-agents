@@ -167,7 +167,8 @@ def test_a_requeued_message_still_gets_the_hook_from_the_run_record(env, monkeyp
 
 
 def test_report_files_stay_inside_the_runs_folder(env):
-    with pytest.raises(Exception):
+    from mcp_servers.storage.store import StorageError
+    with pytest.raises(StorageError):
         orch.save_to_s3("../other", {"report.md": "x"})
-    with pytest.raises(Exception):
+    with pytest.raises(StorageError):
         orch.save_to_s3("r1", {"../../x.md": "x"})

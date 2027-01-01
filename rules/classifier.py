@@ -73,7 +73,7 @@ def _coverage_years() -> tuple[int, int]:
 
 def _early_exit(question: str) -> EarlyExit | None:
     reasons = dictionary.load()["unanswerable"]
-    for reason, kw, pattern in _unanswerable_patterns():
+    for reason, _kw, pattern in _unanswerable_patterns():
         if pattern.search(question):
             hits = tuple(k for r, k, p in _unanswerable_patterns() if r == reason and p.search(question))
             return EarlyExit(reason, reasons[reason]["reason"], hits)
