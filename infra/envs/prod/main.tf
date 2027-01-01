@@ -63,6 +63,9 @@ module "pipeline" {
   sandbox_function      = module.sandbox.function_name
   mcp_urls              = module.mcp_servers.urls
   spans_log_group       = "/analyst-agents/${local.env}/spans" # module.monitoring creates it (avoids a cycle)
+  web                   = true                                 # Phase 9: the web app: its routes, sign-in and origin
+  user_pool_arn         = module.auth.user_pool_arn            # Phase 9: the web app's sign-in
+  site_origin           = trimsuffix(module.web.url, "/")
   force_destroy         = false
 }
 
@@ -119,6 +122,18 @@ module "iam" {
   runs_table_arn     = module.runs_table.arn
 }
 
+# Phase 9: the web app (web/) and its sign-in
+module "web" {
+  source = "../../modules/web"
+  env    = local.env
+}
+
+module "auth" {
+  source   = "../../modules/auth"
+  env      = local.env
+  site_url = module.web.url
+}
+
 output "buckets" {
   value = module.storage.bucket_names
 }
@@ -173,4 +188,16 @@ output "evaluator_function" {
 
 output "dlq_url" {
   value = module.pipeline.dlq_url
+}
+
+output "web" {
+  value = {
+    url             = module.web.url
+    bucket          = module.web.bucket
+    distribution_id = module.web.distribution_id
+    api_base_url    = module.pipeline.api_base_url
+    user_pool_id    = module.auth.user_pool_id
+    client_id       = module.auth.client_id
+    auth_domain     = module.auth.domain
+  }
 }

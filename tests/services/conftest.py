@@ -20,10 +20,22 @@ def ddb(monkeypatch):
             KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}],
             AttributeDefinitions=[{"AttributeName": "pk", "AttributeType": "S"},
                                   {"AttributeName": "lease_shard", "AttributeType": "S"},
-                                  {"AttributeName": "lease_expires_at", "AttributeType": "N"}],
+                                  {"AttributeName": "lease_expires_at", "AttributeType": "N"},
+                                  {"AttributeName": "owner", "AttributeType": "S"},
+                                  {"AttributeName": "day", "AttributeType": "S"},
+                                  {"AttributeName": "created_at", "AttributeType": "N"}],
             GlobalSecondaryIndexes=[{"IndexName": "active_leases",
                                      "KeySchema": [{"AttributeName": "lease_shard", "KeyType": "HASH"},
                                                    {"AttributeName": "lease_expires_at", "KeyType": "RANGE"}],
-                                     "Projection": {"ProjectionType": "KEYS_ONLY"}}])
+                                     "Projection": {"ProjectionType": "KEYS_ONLY"}},
+                                    # Phase 9: the web app's history and the Ops page
+                                    {"IndexName": "by_owner",
+                                     "KeySchema": [{"AttributeName": "owner", "KeyType": "HASH"},
+                                                   {"AttributeName": "created_at", "KeyType": "RANGE"}],
+                                     "Projection": {"ProjectionType": "ALL"}},
+                                    {"IndexName": "by_day",
+                                     "KeySchema": [{"AttributeName": "day", "KeyType": "HASH"},
+                                                   {"AttributeName": "created_at", "KeyType": "RANGE"}],
+                                     "Projection": {"ProjectionType": "ALL"}}])
         monkeypatch.setattr(common, "table", lambda: t)
         yield t

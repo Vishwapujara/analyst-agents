@@ -399,3 +399,45 @@ Each entry: **what we did → what happened → the lesson.**
 - **Lesson:**
   - Check an account's quotas before load-testing. The first limit may be the platform's, not your code's.
   - A fix the platform doesn't offer still goes in the review, with what covers the gap instead.
+
+### 2. Dev back on Groq's free tier
+
+- **Did:** removed dev's temporary `model_profile = "eval"`. Dev uses the default `cloud` profile again (Groq's free tier, $0), like prod.
+- **Happened:** the OpenRouter period covered 3 automatic deploys and 3 bad-change tests: about 20 questions for **$0.0106** in total. Groq had 70 of its 100 daily requests left at the switch.
+- **Lesson:** a provider switch in this design is one Terraform line, because the model choice lives in `config/models.yaml` profiles, not in code.
+
+## Phase 9: the web app and the write-up
+
+### 1. A web app in React and TypeScript, with an Ops page (not in the original plan)
+
+- **Did:**
+  - `web/`: React 19 + TypeScript 7 + Vite 8; TanStack Query, React Router, `oidc-client-ts`.
+  - **Pages:** sign-in, Ask (with examples), a live run page (7-step timeline, answer, the report with its chart, run details), History, "What can I ask?", and an admin-only **Ops page** (alarms, queues, the live release and canary, the latest evaluation, every run of the last 24 h with failures and trace links).
+  - **Backend:**
+    - `/web/{proxy+}` routes behind API Gateway's **Cognito authorizer** (`services/api/web.py`)
+    - invited users only; an "admins" group for Ops
+    - a per-user daily limit (20)
+    - two new runs-table indexes: `by_owner` for history, `by_day` for Ops
+    - CORS locked to the site's origin
+    - a stage-wide throttle
+  - **Hosting:**
+    - a private S3 bucket behind **CloudFront**, with Origin Access Control
+    - security headers (CSP, HSTS, no framing)
+    - one build for every environment, with `config.json` written at deploy
+  - CI builds the site once; dev publishes it after the gate, and prod publishes **the same build** after approval.
+- **Happened:**
+  - **`count` on an unknown value, again.** The web routes' `count` depended on the user pool's ARN, which is unknown until apply. It was the same trap as Phase 6, and a boolean fixed it again.
+  - **The first request after deploy said 403 "Missing Authentication Token"**, API Gateway's message for a route that doesn't exist. A minute later it returned the expected 401 with CORS headers: the new deployment was still propagating. I checked the deployed snapshot before changing anything.
+  - **Two bugs found by calling the deployed function with real permissions** (the unit tests used fakes):
+    - Listing alarms by prefix can't be scoped to alarm ARNs: AccessDenied. It's now `*`, read-only.
+    - The "latest evaluation" showed the morning's run, not the evening's. CloudWatch returns log matches oldest first, in pages, and the code read only the first page. It now reads to the end, and the fake was changed to return two pages.
+  - **"Provider produced inconsistent final plan"** on redeploy: the API snapshot's trigger hashed whole resources, some of whose attributes are only known during apply. It now hashes the module's definition and inputs.
+  - **Checks:**
+    - an unauthenticated request gets 401 with CORS headers, and the CORS preflight gets 200
+    - someone else's run returns 404; Ops returns 403 to non-admins
+    - report and catalog work
+    - page routes load the app; all 5 security headers are present; the bucket refuses direct access (403)
+    - web unit tests 11/11; Python 820 passed
+- **Lesson:**
+  - Test cloud code with its real permissions once, not just with fakes. Both bugs were in how AWS behaves (IAM scoping, log pagination), which a fake reproduces only if you already know.
+  - A fake should model the awkward parts of the real API (pages, oldest first), or it hides the bug.

@@ -62,3 +62,24 @@ jobs:
             terraform -chdir=infra/envs/$env init -backend=false -input=false >/dev/null
             terraform -chdir=infra/envs/$env validate
           done
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Type-check, lint, unit tests, production build
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+          npx vite build
