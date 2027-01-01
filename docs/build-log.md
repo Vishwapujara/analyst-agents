@@ -307,3 +307,15 @@ Each entry: **what we did → what happened → the lesson.**
   - Long synchronous calls across the internet are fragile: start the work, then poll for the result.
   - Implement interfaces by inheriting from them, not by copying their method names.
   - Read the failing rows before claiming a result: "blocked" isn't "blocked for the reason you tested".
+
+### 3. Dev switches to OpenRouter for the first merge deploy (temporary)
+
+- **Did:** a new pipeline variable, `model_profile` (default `cloud` = Groq). Dev sets `eval`: the same `gpt-oss-120b` on OpenRouter, pinned to DeepInfra, with the dev key capped at $1. Prod stays on Groq.
+- **Happened:**
+  - **Before merging, I checked the quota instead of guessing.** One tiny request per key read Groq's rate-limit headers: the limit is **100 requests a day**, with **42–43 left**. Dev and prod share that pool, because both keys are on one Groq account.
+  - **One deploy asks 7 questions:** the dev canary (1), the gate (5) and the prod canary (1). Each question makes several model calls, so 42 requests is too tight. The bad-prompt rerun needs more on top.
+  - **Shrinking the gate would have weakened it.** With 3 questions, a single wrong answer is 67%, below the 80% bar. So the provider changed, not the test.
+  - **Prod's OpenRouter slot holds only a placeholder** from Phase 3, not a key. So only dev switched. Prod's single canary question fits in Groq's remaining requests.
+- **Lesson:**
+  - Look up a free tier's limits in its own response headers, not in old notes. The config's comment said "~200K tokens a day", but requests ran out first.
+  - Give a temporary setting a date and say how to undo it, right where it's set.
