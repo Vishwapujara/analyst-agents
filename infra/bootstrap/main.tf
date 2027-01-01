@@ -137,3 +137,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "state" {
 output "state_bucket" {
   value = aws_s3_bucket.state.bucket
 }
+
+# Phase 8 security review (finding 4): every bucket blocks public access on its
+# own, but a new bucket wouldn't by default. The account-level block covers
+# any bucket, now or later. No cost.
+resource "aws_s3_account_public_access_block" "account" {
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}

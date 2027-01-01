@@ -760,7 +760,7 @@ Each record is short: **context** (what forced a choice), **decision**, **altern
   - **CodeDeploy was the plan,** but AWS's free plan refuses it (`SubscriptionRequiredException`). It uses the same alias weights, so the script is the same mechanism.
   - Only the orchestrator is canaried: that's where runs happen. The API, sweeper, sandbox and MCP servers switch at apply, so they must work with both orchestrator versions (the 7.7 rule).
 - **Gate (7.4):**
-  - After dev's canary, the evaluator's smoke score must be ≥ 0.8, or prod isn't touched.
+  - After dev's canary, the evaluator's smoke score must be 5/5 (`--min 1.0`), or prod isn't touched. It was ≥ 0.8 until Jan 1, 2027, when two deliberately bad changes scored 4/5 and passed (build log, Phase 7 entry 6). The nightly alarm stays at 0.8: an alert, not a gate.
   - Prompts, prompt modules and rules are in the image, so every change to them passes the gate.
   - Not tiered by what changed (NFR-22): the 5-question smoke run takes ~1–3 min and costs nothing on the free tier. The per-agent replay tests (`evals/agent_check.py`) need local models, so they stay a laptop check.
 - **Promotion (7.5):** prod gets the image dev tested, copied between registries, never rebuilt.

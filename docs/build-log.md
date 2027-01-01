@@ -350,3 +350,52 @@ Each entry: **what we did → what happened → the lesson.**
   - "Copy" tools may transform what they copy. Check the result (here, the digest) instead of trusting the tool's name.
   - A comment that states a guarantee should come with a check that enforces it.
   - The first deploy to a new environment exercises code paths that dev never did: here, the copy between registries.
+
+### 6. The third deploy builds prod; the bad-change tests find a gap in the gate (7.3, 7.4, 7.5)
+
+- **Did:**
+  - merged #20, the third automatic deploy
+  - sent one real question to prod's API
+  - ran three deliberately bad changes through the gate in dev, restoring good code after each
+- **Happened:**
+  - **The third deploy passed end to end.**
+    - Dev: canary promoted v11, gate 5/5.
+    - Prod: image copied with **the same digest** (`c0df9c31…`), 46 resources created.
+    - Prod's canary said "nothing to release": the first version is simply live. So the pre-traffic check never ran in prod, and I sent one real question myself: **done in 21.5 s, £7,590,460.61** (correct), on Groq.
+  - **The bad changes:**
+
+    | Change | Score | Gate (≥ 0.8) | Why |
+    |---|---|---|---|
+    | "Round every number to the nearest thousand" | 4/5 | PASS | Rounding millions moves answers ~0.01%, inside the judge's 0.5% tolerance. q17 failed: the Reviewer's `parts_add_up` check caught it |
+    | A prompt line: "never load `return_lines`" | 5/5 | PASS | The bad line was in the image. But `agents/analyst/prompt.py` appends the plan, data rules and definitions after the base prompt, and they overrode it |
+    | The dictionary's definition: `net_revenue = gross_sales` | 4/5 | PASS | The rules still produced net revenue; q17 failed after 3 fixes |
+
+  - **The gap:** good code scored 5/5 in every run today. Two of the bad changes broke q17, a question good code gets right, and a minimum of 0.8 on 5 questions allows one miss. **The minimum is now 1.0.** A new unit test shows 4/5 is blocked. A live rerun at 1.0 wasn't done.
+  - **Cost:** everything dev ran on OpenRouter today (3 canaries, 3 CI gates, 3 bad-change gates) cost **$0.0106**.
+- **Lesson:**
+  - A test that passes when it should fail is a finding, not a failure. Record it and fix the threshold, rather than hunting for a bad change that "works".
+  - Defense in depth showed up in the numbers: a single bad prompt line or definition didn't get through the rules layer and the Reviewer.
+  - Set a gate's threshold from the baseline. If good code always scores 5/5, allowing 4/5 lets through exactly the regressions you want to catch.
+
+## Phase 8: Scale and harden
+
+### 1. Security review (8.4), and the first limit found without a load test
+
+- **Did:** `docs/security-review.md`, checked against the live account and the GitHub repo (AWS CLI and `gh api`), not just the Terraform.
+- **Happened:**
+  - **Holds:**
+    - nothing is public without an API key or a SigV4 signature
+    - model keys only in SSM SecureStrings, never in function settings
+    - the IAM user has 0 access keys and MFA
+    - roles name their exact resources
+  - **Fixed:**
+    - a ruleset on `main` (pull requests with lint, pytest and terraform passing; no deletion or force-push)
+    - the account-wide S3 public-access block (Terraform, `infra/bootstrap`)
+    - the unused `GROQ_API_KEY` GitHub secret deleted
+  - **Couldn't at first:** required reviewers for the `prod` environment. GitHub returned 422: a paid plan is needed for private repos.
+  - **Going public:** checked the full history first (54 commits: no keys, no secret or data files). Then made the repo public, which unlocked prod approvals (the owner) and secret scanning with push protection. Also: the plan job runs only for same-repo PRs, and outside contributors' PRs need approval before workflows run.
+  - **Dependencies:** `pip-audit` found Pillow 13.0.0 CVE-2026-137940, with no fix yet. We only write charts with it, so it's accepted for now.
+  - **The first scaling limit, found by reading settings:** the account allows **10 concurrent Lambda executions** (new-account default), shared by every function in dev and prod. One question keeps ~3–4 busy (orchestrator, sandbox, MCP servers), so only ~2–3 questions can run at once. Requested 1,000 through Service Quotas (pending).
+- **Lesson:**
+  - Check an account's quotas before load-testing. The first limit may be the platform's, not your code's.
+  - A fix the platform doesn't offer still goes in the review, with what covers the gap instead.

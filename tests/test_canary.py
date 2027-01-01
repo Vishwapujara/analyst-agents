@@ -128,3 +128,12 @@ def test_the_gate_passes_at_the_minimum_and_blocks_below_it():
 
 def test_no_result_blocks_too():
     assert check(None) == 1
+
+
+
+def test_the_default_minimum_blocks_a_single_miss():
+    # Jan 1, 2027: two deliberately bad changes scored 4/5, and a minimum of 0.8 let them through
+    minimum = gate.parse(["dev"]).min
+    assert minimum == 1.0
+    assert gate.gate("dev", minimum, lam=EvalLam(), logs=Logs(evaluation(4)), sleep=lambda s: None) == 1
+    assert gate.gate("dev", minimum, lam=EvalLam(), logs=Logs(evaluation(5)), sleep=lambda s: None) == 0

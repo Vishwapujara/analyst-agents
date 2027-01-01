@@ -1,6 +1,6 @@
 """The accuracy gate (Phase 7, step 7.4): may this release go further?
 
-    uv run python infra/scripts/gate.py dev [--min 0.8]
+    uv run python infra/scripts/gate.py dev [--min 1.0]
 
 Runs the deployed evaluator (the same function as the nightly evaluation, 6.6)
 right now: the 5 smoke questions through the cloud path, judged against the gold
@@ -56,9 +56,15 @@ def gate(env: str, minimum: float, lam=None, logs=None, sleep=time.sleep) -> int
     return 0 if ok else 1
 
 
-if __name__ == "__main__":
+def parse(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser()
     p.add_argument("env")
-    p.add_argument("--min", type=float, default=0.8)
-    a = p.parse_args()
+    # 1.0, not 0.8 (Jan 1, 2027): good code scored 5/5 in every run, and two deliberately
+    # bad changes scored 4/5, which 0.8 let through. One miss now blocks: rerun if it's noise.
+    p.add_argument("--min", type=float, default=1.0)
+    return p.parse_args(argv)
+
+
+if __name__ == "__main__":
+    a = parse()
     sys.exit(gate(a.env, a.min))

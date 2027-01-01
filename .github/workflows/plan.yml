@@ -18,6 +18,9 @@ concurrency:
 
 jobs:
   plan-dev:
+    # Only pull requests from branches of this repo, never from forks: the job logs in to
+    # AWS (read-only). GitHub already withholds OIDC tokens from fork PRs; this is a second lock.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
