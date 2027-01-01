@@ -507,6 +507,20 @@ resource "aws_api_gateway_deployment" "this" {
     # mid-apply ("inconsistent final plan"). The definition is this file plus its inputs.
     redeploy = sha1(join(",", [filesha1("${path.module}/main.tf"), var.site_origin, var.user_pool_arn, tostring(var.web)]))
   }
+  # The hash above names no resources, so the order must be stated: a snapshot taken before a
+  # route's integration exists is refused ("No integration defined for method"). That broke
+  # prod's first web deploy (Jan 1, 2027); dev's routes already existed.
+  depends_on = [
+    aws_api_gateway_method.this,
+    aws_api_gateway_integration.this,
+    aws_api_gateway_method.web,
+    aws_api_gateway_integration.web,
+    aws_api_gateway_method.web_options,
+    aws_api_gateway_integration.web_options,
+    aws_api_gateway_method_response.web_options,
+    aws_api_gateway_integration_response.web_options,
+    aws_api_gateway_gateway_response.cors,
+  ]
   lifecycle {
     create_before_destroy = true
   }
