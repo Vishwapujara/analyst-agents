@@ -495,9 +495,10 @@ resource "aws_lambda_permission" "api" {
 resource "aws_api_gateway_deployment" "this" {
   rest_api_id = aws_api_gateway_rest_api.this.id
   triggers = {
-    redeploy = sha1(jsonencode([aws_api_gateway_method.this, aws_api_gateway_integration.this,
-      aws_api_gateway_method.web, aws_api_gateway_integration.web, aws_api_gateway_method.web_options,
-    aws_api_gateway_integration.web_options, aws_api_gateway_integration_response.web_options, aws_api_gateway_gateway_response.cors]))
+    # A new snapshot whenever the API's definition changes. Hashing the resources themselves
+    # broke (Jan 1, 2027): some attributes are filled in during apply, so the hash changed
+    # mid-apply ("inconsistent final plan"). The definition is this file plus its inputs.
+    redeploy = sha1(join(",", [filesha1("${path.module}/main.tf"), var.site_origin, var.user_pool_arn, tostring(var.web)]))
   }
   lifecycle {
     create_before_destroy = true
