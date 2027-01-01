@@ -20,9 +20,12 @@ export default function Landing({ onSignIn }: { onSignIn: () => void }) {
           <strong>£7,590,460.61 net: £8,019,210.82 gross sales minus £428,750.21 returns.</strong>
         </div>
         <button className="btn large" onClick={onSignIn}>
-          Sign in
+          Sign in or create an account
         </button>
-        <p className="muted small-text">Invite only. Ask the owner for an account.</p>
+        <p className="muted small-text">
+          Free to try: 3 new questions a day per person. It runs on a free model tier, so the whole site has a daily
+          limit too. Repeated questions come from the cache and don't count.
+        </p>
       </section>
       <ol className="how">
         {STEPS.map(([title, text], i) => (

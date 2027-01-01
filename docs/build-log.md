@@ -441,3 +441,16 @@ Each entry: **what we did → what happened → the lesson.**
 - **Lesson:**
   - Test cloud code with its real permissions once, not just with fakes. Both bugs were in how AWS behaves (IAM scoping, log pagination), which a fake reproduces only if you already know.
   - A fake should model the awkward parts of the real API (pages, oldest first), or it hides the bug.
+
+### 2. Open sign-up, with limits that protect the free model tier
+
+- **Asked:** let anyone use the site instead of invited users only.
+- **Did:**
+  - Cognito self sign-up, with the email verified by a code before the account works. Cognito's Lite tier stays free up to 10,000 monthly users.
+  - **Limits count only questions that reach the model.** Answers from the cache and questions the rules turn away cost nothing, so they don't count.
+  - **Two limits:**
+    - 3 new questions per user per day
+    - 15 for the whole site per day
+  - Admins have neither limit. Runs through the API key (the canary and the gate) don't count.
+- **Why the site-wide limit:** the cost of open sign-up isn't Cognito, it's the model. Groq's free tier allows 100 requests a day across dev and prod, a question uses ~3–7, and a deploy's canary and gate need about 7 questions. A per-user limit alone doesn't help when there are many users.
+- **Lesson:** when opening something up, find the resource that is actually scarce and put the limit there, not on the door.
