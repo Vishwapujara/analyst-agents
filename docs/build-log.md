@@ -336,3 +336,17 @@ Each entry: **what we did → what happened → the lesson.**
   - A lock file written on one OS is incomplete for another. Lock every platform that runs Terraform.
   - A script that quietly adapts (here, a "dirty" tag) hides a CI problem until a later job trips on it. In CI, fail loudly instead.
   - Merge a stacked PR's base without deleting the branch, or retarget the PR first.
+
+### 5. The second automatic deploy (merge of #19)
+
+- **Happened:**
+  - **Dev passed again:** canary released version 10 and promoted it; gate **5/5**. The tag was plain `cc1c688` this time (the lock-file fix worked).
+  - **Prod got further, then failed:** it copied the image and began creating the prod stack for the first time. Every function was refused: "The image manifest … media type … is not supported."
+    - **Cause:** `docker buildx imagetools create` doesn't copy an image as it is. It **wraps it in a multi-platform index** (`application/vnd.oci.image.index.v1+json`), and Lambda rejects indexes. It also gave the copy a different digest (`c9c5…` vs dev's `47f3…`), so my script's comment ("same digest") was false.
+    - **Fix:** `skopeo copy --preserve-digests`. `promote.sh` now **compares the two digests and refuses** if they differ. Tested locally: the copy kept `47f3…` and the plain manifest type.
+    - **Cleanup:** deleted the broken index and my test tag from prod's registry. No prod function had been created, so nothing used them.
+  - **Also fixed:** the canary alarm's description still said "CodeDeploy rolls back".
+- **Lesson:**
+  - "Copy" tools may transform what they copy. Check the result (here, the digest) instead of trusting the tool's name.
+  - A comment that states a guarantee should come with a check that enforces it.
+  - The first deploy to a new environment exercises code paths that dev never did: here, the copy between registries.
