@@ -219,7 +219,7 @@ Items marked **[NEW]** were added for the rules layer.
 | 8.1 | **Load test:** 50 questions submitted at once |
 | 8.2 | Use **your own breakdown** to find the first bottleneck (likely model throttling or sandbox startups) |
 | 8.3 | Fix it, for example with backoff and jitter, concurrency limits, or caching the search index, and **measure again**. **[NEW]** Use **reserved concurrency** on the orchestrator as a throttle that protects Bedrock: the queue absorbs the excess (backpressure) |
-| 8.4 | A security review: roles, sandbox, secrets, public access *Jan 1, 2027: `docs/security-review.md`, checked against the live account and repo. 11 findings: 3 fixed (`main` protected by a ruleset, account-wide S3 public-access block, a leftover GitHub secret deleted), 1 not available on the free GitHub plan (prod approvals), 6 accepted with reasons, 1 not a problem. **Done.*** |
+| 8.4 | A security review: roles, sandbox, secrets, public access *Jan 1, 2027: `docs/security-review.md`, checked against the live account and repo. 11 findings: 5 fixed (`main` protected by a ruleset, account-wide S3 public-access block, a leftover GitHub secret deleted, prod approvals and secret scanning once the repo went public), 5 accepted with reasons, 1 not a problem. **Done.*** |
 | 8.5 | A cost report: cost per question, and what drives it. **[NEW]** Include what the rules saved (from the with/without comparison) and what the cache saved |
 | 8.6 | Write up the **scaling design** for 10× and 100× (on paper). **[NEW]** Include: DynamoDB key design under load (hot partitions), Bedrock quotas, sandbox concurrency, what you'd move from Lambda to containers and why |
 

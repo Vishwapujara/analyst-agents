@@ -22,12 +22,14 @@ Checked on **Jan 1, 2027**, against the live AWS account (us-east-1) and the Git
 
 ## Findings
 
-Summary: 3 fixed, 1 not available on the free GitHub plan, 6 accepted with reasons, 1 not a problem.
+Summary: 5 fixed, 5 accepted with reasons, 1 not a problem.
+
+**Going public (Jan 1, 2027).** Before the switch, the full history (54 commits) was checked: no keys, no `.env`, tfvars, state or data files. Visible by choice: the owner's email on commit authors, and the AWS account ID (every endpoint still needs an API key or a SigV4 signature). Added with the switch: the plan workflow runs only for pull requests from this repo's own branches, never forks (it logs in to AWS read-only), and workflows from outside contributors' pull requests need the owner's approval.
 
 | # | Finding | Risk | Decision |
 |---|---|---|---|
 | 1 | **`main` has no branch protection.** Anyone who can push can push to `main`, which deploys to dev and then prod without a review. | Medium | **Fixed** (Jan 1): ruleset "main: pull requests with passing checks": changes only by pull request; lint, pytest and terraform must pass; no deletion or force-push. 0 approvals required: GitHub doesn't let an author approve their own PR |
-| 2 | **Prod deploys have no human approval.** The `prod` environment allows only `main`, but asks nobody. | Medium | **Not available:** GitHub refused (HTTP 422): required reviewers on a private repo need a paid plan. Mitigated by finding 1, the 5/5 accuracy gate and the canary |
+| 2 | **Prod deploys have no human approval.** The `prod` environment allows only `main`, but asks nobody. | Medium | **Fixed** (Jan 1): GitHub first refused (HTTP 422: required reviewers on a private repo need a paid plan). After the repo was made public, the owner is the required reviewer on `prod`: every prod deploy waits for one click, after dev's canary and gate |
 | 3 | **The deploy role has `PowerUserAccess`.** It's broad, but it can't touch IAM beyond `analyst-agents-{dev,prod}-*` roles, can't change the CI roles, and can't delete the state bucket. | Accepted | Kept. A fine-grained policy for every service Terraform manages would be long and brittle. Only a `main`-branch workflow can assume it, and `main` now changes only through pull requests with passing checks (finding 1) |
 | 4 | **No account-level S3 public access block.** Each bucket blocks public access, but a new bucket wouldn't by default. | Low | **Fixed** (Jan 1): `aws_s3_account_public_access_block` in `infra/bootstrap`; verified all 4 settings on |
 | 5 | **Pillow 13.0.0: CVE-2026-137940,** no fixed version yet. | Low | Accepted for now. Pillow only *writes* charts; no user image is ever opened. Recheck when a fix ships |
@@ -36,4 +38,4 @@ Summary: 3 fixed, 1 not available on the free GitHub plan, 6 accepted with reaso
 | 8 | **The state bucket has no policy** requiring TLS. | Low | Accepted: the AWS SDKs and Terraform use TLS anyway, and the bucket isn't public |
 | 9 | **A leftover GitHub secret `GROQ_API_KEY`**, probably empty, and unused. | Low | **Fixed** (Jan 1): deleted; no workflow referenced it. The repo holds 0 secrets |
 | 10 | **Prod's OpenRouter slot holds a placeholder.** | None | Fine: prod uses Groq; a provider without a real key just can't be used |
-| 11 | **No GitHub secret scanning.** The API reports no status for it on this private repo. | Low | Accepted for now. Mitigated by `.gitignore` and a manual check before each commit that no `.env`, `*.tfvars` or `*.tfstate` file is staged |
+| 11 | **No GitHub secret scanning** while the repo was private. | Low | **Fixed** (Jan 1): with the repo public, secret scanning and push protection are on (a push containing a recognized key is rejected) |

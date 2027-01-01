@@ -392,7 +392,8 @@ Each entry: **what we did → what happened → the lesson.**
     - a ruleset on `main` (pull requests with lint, pytest and terraform passing; no deletion or force-push)
     - the account-wide S3 public-access block (Terraform, `infra/bootstrap`)
     - the unused `GROQ_API_KEY` GitHub secret deleted
-  - **Couldn't:** required reviewers for the `prod` environment. GitHub returned 422: a paid plan is needed for private repos.
+  - **Couldn't at first:** required reviewers for the `prod` environment. GitHub returned 422: a paid plan is needed for private repos.
+  - **Going public:** checked the full history first (54 commits: no keys, no secret or data files). Then made the repo public, which unlocked prod approvals (the owner) and secret scanning with push protection. Also: the plan job runs only for same-repo PRs, and outside contributors' PRs need approval before workflows run.
   - **Dependencies:** `pip-audit` found Pillow 13.0.0 CVE-2026-137940, with no fix yet. We only write charts with it, so it's accepted for now.
   - **The first scaling limit, found by reading settings:** the account allows **10 concurrent Lambda executions** (new-account default), shared by every function in dev and prod. One question keeps ~3–4 busy (orchestrator, sandbox, MCP servers), so only ~2–3 questions can run at once. Requested 1,000 through Service Quotas (pending).
 - **Lesson:**
