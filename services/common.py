@@ -55,7 +55,7 @@ def answer_fields(text: str | None) -> dict:
 
 
 def read_answer(item: dict) -> str | None:
-    return item.get("answer") or item.get("sentence")       # R1: old records only have `sentence`
+    return item.get("answer")      # R2: every record has it (backfilled); R1 also read `sentence`
 
 
 def table():
