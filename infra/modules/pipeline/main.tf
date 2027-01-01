@@ -67,6 +67,30 @@ variable "model_profile" {
   description = "config/models.yaml profile: cloud = Groq's free tier; eval = the same model on OpenRouter (paid, no daily request cap)"
 }
 
+variable "web" {
+  type        = bool
+  default     = false
+  description = "Phase 9: add the web app's /web routes (count can't depend on the pool's ARN: unknown until apply)"
+}
+
+variable "user_pool_arn" {
+  type        = string
+  default     = ""
+  description = "Phase 9: the Cognito user pool whose tokens the /web routes accept"
+}
+
+variable "site_origin" {
+  type        = string
+  default     = ""
+  description = "Phase 9: the web app's origin (https://<cloudfront domain>), the only one the browser may call the API from"
+}
+
+variable "web_daily_limit" {
+  type        = number
+  default     = 20
+  description = "Phase 9: questions each web user may ask per day (UTC); protects the model provider's free quota"
+}
+
 variable "nightly_eval" {
   type        = bool
   default     = false
@@ -180,6 +204,11 @@ resource "aws_lambda_function" "api" {
       REPORTS_BUCKET = var.reports_bucket
       DATA_VERSION   = "v1" # part of the cache key (4.9)
       MPLCONFIGDIR   = "/tmp/mpl"
+      # Phase 9, the web app
+      ALLOWED_ORIGIN  = var.site_origin
+      WEB_DAILY_LIMIT = tostring(var.web_daily_limit)
+      DASHBOARD       = local.prefix
+      SPANS_LOG_GROUP = var.spans_log_group
     }
   }
   depends_on = [aws_cloudwatch_log_group.fn]
@@ -350,6 +379,111 @@ resource "aws_api_gateway_integration" "this" {
   uri                     = aws_lambda_function.api.invoke_arn
 }
 
+# --- Phase 9: the web app's routes, /web/{proxy+} -------------------------------
+# Signed-in users only: API Gateway checks the Cognito ID token before the function
+# runs. No API key here (a browser can't keep one); each user's daily limit is
+# enforced by the function. The browser's CORS preflight (OPTIONS) carries no
+# token, so it gets its own unauthenticated method that only returns headers.
+locals {
+  web      = var.web
+  web_cors = { for k, v in local.cors_headers : "method.response.header.${k}" => "'${v}'" }
+  cors_headers = {
+    "Access-Control-Allow-Origin"  = var.site_origin
+    "Access-Control-Allow-Headers" = "Authorization,Content-Type"
+    "Access-Control-Allow-Methods" = "GET,POST,OPTIONS"
+    "Access-Control-Max-Age"       = "600"
+  }
+}
+
+resource "aws_api_gateway_authorizer" "cognito" {
+  count         = local.web ? 1 : 0
+  name          = "${local.prefix}-cognito"
+  rest_api_id   = aws_api_gateway_rest_api.this.id
+  type          = "COGNITO_USER_POOLS"
+  provider_arns = [var.user_pool_arn]
+}
+
+resource "aws_api_gateway_resource" "web" {
+  count       = local.web ? 1 : 0
+  rest_api_id = aws_api_gateway_rest_api.this.id
+  parent_id   = aws_api_gateway_rest_api.this.root_resource_id
+  path_part   = "web"
+}
+
+resource "aws_api_gateway_resource" "web_proxy" {
+  count       = local.web ? 1 : 0
+  rest_api_id = aws_api_gateway_rest_api.this.id
+  parent_id   = aws_api_gateway_resource.web[0].id
+  path_part   = "{proxy+}"
+}
+
+resource "aws_api_gateway_method" "web" {
+  count         = local.web ? 1 : 0
+  rest_api_id   = aws_api_gateway_rest_api.this.id
+  resource_id   = aws_api_gateway_resource.web_proxy[0].id
+  http_method   = "ANY"
+  authorization = "COGNITO_USER_POOLS"
+  authorizer_id = aws_api_gateway_authorizer.cognito[0].id
+}
+
+resource "aws_api_gateway_integration" "web" {
+  count                   = local.web ? 1 : 0
+  rest_api_id             = aws_api_gateway_rest_api.this.id
+  resource_id             = aws_api_gateway_resource.web_proxy[0].id
+  http_method             = aws_api_gateway_method.web[0].http_method
+  integration_http_method = "POST"
+  type                    = "AWS_PROXY"
+  uri                     = aws_lambda_function.api.invoke_arn
+}
+
+resource "aws_api_gateway_method" "web_options" {
+  count         = local.web ? 1 : 0
+  rest_api_id   = aws_api_gateway_rest_api.this.id
+  resource_id   = aws_api_gateway_resource.web_proxy[0].id
+  http_method   = "OPTIONS"
+  authorization = "NONE"
+}
+
+resource "aws_api_gateway_integration" "web_options" {
+  count             = local.web ? 1 : 0
+  rest_api_id       = aws_api_gateway_rest_api.this.id
+  resource_id       = aws_api_gateway_resource.web_proxy[0].id
+  http_method       = aws_api_gateway_method.web_options[0].http_method
+  type              = "MOCK"
+  request_templates = { "application/json" = jsonencode({ statusCode = 200 }) }
+}
+
+resource "aws_api_gateway_method_response" "web_options" {
+  count               = local.web ? 1 : 0
+  rest_api_id         = aws_api_gateway_rest_api.this.id
+  resource_id         = aws_api_gateway_resource.web_proxy[0].id
+  http_method         = aws_api_gateway_method.web_options[0].http_method
+  status_code         = "200"
+  response_parameters = { for k in keys(local.web_cors) : k => true }
+}
+
+resource "aws_api_gateway_integration_response" "web_options" {
+  count               = local.web ? 1 : 0
+  rest_api_id         = aws_api_gateway_rest_api.this.id
+  resource_id         = aws_api_gateway_resource.web_proxy[0].id
+  http_method         = aws_api_gateway_method.web_options[0].http_method
+  status_code         = aws_api_gateway_method_response.web_options[0].status_code
+  response_parameters = local.web_cors
+  depends_on          = [aws_api_gateway_integration.web_options]
+}
+
+# Errors API Gateway itself returns (an expired token: 401; throttled: 429) need
+# the CORS headers too, or the browser hides them from the app as "network error".
+resource "aws_api_gateway_gateway_response" "cors" {
+  for_each      = local.web ? toset(["DEFAULT_4XX", "DEFAULT_5XX"]) : toset([])
+  rest_api_id   = aws_api_gateway_rest_api.this.id
+  response_type = each.key
+  response_parameters = {
+    "gatewayresponse.header.Access-Control-Allow-Origin"  = "'${var.site_origin}'"
+    "gatewayresponse.header.Access-Control-Allow-Headers" = "'Authorization,Content-Type'"
+  }
+}
+
 resource "aws_lambda_permission" "api" {
   statement_id  = "AllowApiGateway"
   action        = "lambda:InvokeFunction"
@@ -361,7 +495,10 @@ resource "aws_lambda_permission" "api" {
 resource "aws_api_gateway_deployment" "this" {
   rest_api_id = aws_api_gateway_rest_api.this.id
   triggers = {
-    redeploy = sha1(jsonencode([aws_api_gateway_method.this, aws_api_gateway_integration.this]))
+    # A new snapshot whenever the API's definition changes. Hashing the resources themselves
+    # broke (Jan 1, 2027): some attributes are filled in during apply, so the hash changed
+    # mid-apply ("inconsistent final plan"). The definition is this file plus its inputs.
+    redeploy = sha1(join(",", [filesha1("${path.module}/main.tf"), var.site_origin, var.user_pool_arn, tostring(var.web)]))
   }
   lifecycle {
     create_before_destroy = true
@@ -372,6 +509,17 @@ resource "aws_api_gateway_stage" "v1" {
   rest_api_id   = aws_api_gateway_rest_api.this.id
   deployment_id = aws_api_gateway_deployment.this.id
   stage_name    = "v1"
+}
+
+# A ceiling for every route, the web's included (the key's usage plan is lower still)
+resource "aws_api_gateway_method_settings" "all" {
+  rest_api_id = aws_api_gateway_rest_api.this.id
+  stage_name  = aws_api_gateway_stage.v1.stage_name
+  method_path = "*/*"
+  settings {
+    throttling_rate_limit  = 5
+    throttling_burst_limit = 10
+  }
 }
 
 # The key and its limits. The key's value is generated by AWS and kept in
@@ -405,6 +553,10 @@ resource "aws_api_gateway_usage_plan_key" "owner" {
 
 output "api_url" {
   value = "${aws_api_gateway_stage.v1.invoke_url}/runs"
+}
+
+output "api_base_url" {
+  value = aws_api_gateway_stage.v1.invoke_url
 }
 
 output "api_key_id" {

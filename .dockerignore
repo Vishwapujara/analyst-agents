@@ -12,3 +12,4 @@ tests
 evals/baseline
 **/__pycache__
 *.tfstate*
+web

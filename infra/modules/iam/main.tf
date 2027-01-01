@@ -2,7 +2,7 @@
 # plus the slot for the model provider's API key in SSM Parameter Store.
 #
 #   role          can                                                       can't
-#   submit        (the api function) runs table: get, put, update; send to   data, the key
+#   submit        (the api function) runs table: get, put, update, query its web indexes; send to   data, the key
 #                 the queue; read reports/* for links; logs
 #   orchestrator  take runs from the queue; runs table: get, put, update; read data; write reports/*; data writes, deletes, other secrets
 #                 read its own keys; call the sandbox; logs
@@ -115,6 +115,33 @@ data "aws_iam_policy_document" "submit" {
     sid       = "Logs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${local.logs}-api:*"]
+  }
+  # Phase 9, the web app: a user's history and the daily limit (by_owner), the Ops page (by_day)
+  statement {
+    sid       = "RunIndexes"
+    actions   = ["dynamodb:Query"]
+    resources = ["${var.runs_table_arn}/index/by_owner", "${var.runs_table_arn}/index/by_day"]
+  }
+  # The Ops page (admins only, checked in the function): read-only views of the pipeline
+  statement {
+    sid       = "OpsQueues"
+    actions   = ["sqs:GetQueueAttributes"]
+    resources = [local.queue_arn, "${local.queue_arn}-dlq"]
+  }
+  statement {
+    sid       = "OpsAlarms" # read-only; listing by name prefix can't be scoped to alarm ARNs (tried: AccessDenied)
+    actions   = ["cloudwatch:DescribeAlarms"]
+    resources = ["*"]
+  }
+  statement {
+    sid       = "OpsRelease"
+    actions   = ["lambda:GetAlias", "lambda:GetFunction"]
+    resources = ["arn:aws:lambda:${var.region}:${var.account_id}:function:${local.prefix}-orchestrator*"]
+  }
+  statement {
+    sid       = "OpsLatestEval"
+    actions   = ["logs:FilterLogEvents"]
+    resources = ["${local.logs}-evaluator:*"]
   }
 }
 
