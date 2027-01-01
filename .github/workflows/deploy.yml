@@ -52,8 +52,8 @@ jobs:
           bash infra/scripts/deploy.sh dev
       - name: Canary release of the orchestrator
         run: uv run --locked python infra/scripts/canary.py dev --wait 120
-      - name: Accuracy gate (blocks prod below 0.8)
-        run: uv run --locked python infra/scripts/gate.py dev --min 0.8
+      - name: Accuracy gate (blocks prod unless all 5 are right)
+        run: uv run --locked python infra/scripts/gate.py dev --min 1.0
 
   prod:
     needs: dev
