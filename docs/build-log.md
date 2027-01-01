@@ -454,3 +454,12 @@ Each entry: **what we did → what happened → the lesson.**
   - Admins have neither limit. Runs through the API key (the canary and the gate) don't count.
 - **Why the site-wide limit:** the cost of open sign-up isn't Cognito, it's the model. Groq's free tier allows 100 requests a day across dev and prod, a question uses ~3–7, and a deploy's canary and gate need about 7 questions. A per-user limit alone doesn't help when there are many users.
 - **Lesson:** when opening something up, find the resource that is actually scarce and put the limit there, not on the door.
+
+### 3. Prod's first web deploy failed: the API snapshot came before its routes
+
+- **Happened:** #24's prod deploy ran for 18 minutes (a new CloudFront distribution, two indexes built on the prod runs table), then failed: `CreateDeployment: No integration defined for method`.
+- **Cause:** my own fix from entry 1. To stop "inconsistent final plan", the API snapshot's trigger became a hash of the module file, with no references to the API's methods. Those references were also what made Terraform create the methods and integrations **before** the snapshot. Without them, Terraform created the snapshot in parallel with the new `/web` routes. Dev passed only because its routes already existed from earlier applies.
+- **Fix:** `depends_on` lists every method, integration and response the snapshot includes.
+- **Lesson:**
+  - A reference in Terraform is also an ordering. Removing one to fix a problem can silently remove a dependency.
+  - An environment that already has the resources can't test creating them. Prod's first apply was the only real test of "from nothing".
