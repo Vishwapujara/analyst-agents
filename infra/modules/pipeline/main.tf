@@ -61,6 +61,12 @@ variable "sandbox_function" {
   description = "Phase 5: the sandbox function the orchestrator sends code to; empty = run code in the orchestrator"
 }
 
+variable "model_profile" {
+  type        = string
+  default     = "cloud"
+  description = "config/models.yaml profile: cloud = Groq's free tier; eval = the same model on OpenRouter (paid, no daily request cap)"
+}
+
 variable "nightly_eval" {
   type        = bool
   default     = false
@@ -201,7 +207,7 @@ resource "aws_lambda_function" "orchestrator" {
       DATA_VERSION     = "v1"
       ANALYST_DATA_DIR = "/tmp/data/parquet"
       REPORTS_BUCKET   = var.reports_bucket
-      MODEL_PROFILE    = "cloud"
+      MODEL_PROFILE    = var.model_profile
       MPLCONFIGDIR     = "/tmp/mpl"
       QUEUE_URL        = aws_sqs_queue.runs.url # to delay a retried message (4.6b)
       CHAOS_ENABLED    = var.chaos_enabled ? "1" : "0"
@@ -460,7 +466,7 @@ resource "aws_lambda_function" "evaluator" {
       DATA_BUCKET      = var.data_bucket
       DATA_VERSION     = "v1"
       ANALYST_DATA_DIR = "/tmp/data/parquet"
-      MODEL_PROFILE    = "cloud"
+      MODEL_PROFILE    = var.model_profile
       MPLCONFIGDIR     = "/tmp/mpl"
       SANDBOX_FUNCTION = var.sandbox_function
       CATALOG_URL      = lookup(var.mcp_urls, "catalog", "")
