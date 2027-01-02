@@ -6,8 +6,10 @@ import remarkGfm from "remark-gfm";
 import { useApi } from "../lib/context";
 import type { Report, RunDetail } from "../lib/api";
 import { ago, model, number, seconds } from "../lib/format";
-import { download, resolveFiles, splitTitle } from "../lib/report";
+import { download, dropAnswer, resolveFiles, splitTitle } from "../lib/report";
 import { STEPS, progress, stepStates } from "../lib/stages";
+import { useIsAdmin } from "../lib/context";
+import { External } from "../components/icons";
 import { BreakdownBar, Card, ErrorBox, Spinner, StatusBadge } from "../components/ui";
 
 function useElapsed(since: number | undefined, running: boolean): number {
@@ -23,6 +25,7 @@ function useElapsed(since: number | undefined, running: boolean): number {
 export default function RunPage() {
   const { id = "" } = useParams();
   const api = useApi();
+  const admin = useIsAdmin();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -92,9 +95,9 @@ export default function RunPage() {
             <p className="answer-label">Answer</p>
             <p className="answer-text">{r.sentence ?? "Done. See the report below."}</p>
             <div className="answer-notes">
-              {r.cached_from && <span className="note">⚡ From the cache: this question was answered before</span>}
-              {r.resumed_from && <span className="note">↻ Recovered after an interruption, from “{r.resumed_from}”</span>}
-              {(r.attempt ?? 1) > 1 && <span className="note">Attempt {r.attempt}</span>}
+              {r.cached_from && <span className="note">This question was asked before, so the saved answer was used.</span>}
+              {admin && r.resumed_from && <span className="note">Resumed after an interruption, from the “{r.resumed_from}” checkpoint.</span>}
+              {admin && (r.attempt ?? 1) > 1 && <span className="note">Attempt {r.attempt}</span>}
             </div>
           </Card>
           {r.has_report && <ReportView id={id} report={report} />}
@@ -106,8 +109,8 @@ export default function RunPage() {
           <p className="answer-label">This question can't be answered from the data</p>
           <p className="answer-text">{r.reason ?? r.message}</p>
           <p className="muted">
-            The assistant refuses instead of guessing. See <Link to="/data" className="link">what can be asked</Link>, or
-            rephrase the question.
+            Rather than guess, it tells you when the data can't answer a question. See <Link to="/data" className="link">what you can ask</Link>,
+            or try rephrasing it.
           </p>
         </Card>
       )}
@@ -117,7 +120,7 @@ export default function RunPage() {
           <p className="answer-label">This run didn't finish</p>
           <p className="answer-text">{r.reason ?? r.message ?? "Something went wrong."}</p>
           <p className="muted">
-            Failed runs are retried automatically up to three times first. You can ask again; a new run starts fresh.
+            We tried a few times before stopping. Asking again usually works.
           </p>
           <button className="btn" onClick={() => again.mutate(r.question)} disabled={again.isPending}>
             {again.isPending ? "Starting…" : "Ask again"}
@@ -126,7 +129,7 @@ export default function RunPage() {
         </Card>
       )}
 
-      {r.finished && <Details r={r} />}
+      {r.finished && admin && <Details r={r} />}
     </div>
   );
 }
@@ -147,7 +150,7 @@ function InProgress({ r, elapsed }: { r: RunDetail; elapsed: number }) {
       <ol className="steps">
         {STEPS.map((s, i) => (
           <li key={s.key} className={`step step-${states[i]}`}>
-            <span className="step-dot" aria-hidden>{states[i] === "done" ? "✓" : i + 1}</span>
+            <span className="step-dot" aria-hidden />
             <div>
               <div className="step-label">{s.label}</div>
               <div className="step-detail">{s.detail}</div>
@@ -157,10 +160,10 @@ function InProgress({ r, elapsed }: { r: RunDetail; elapsed: number }) {
       </ol>
       {(r.attempt ?? 1) > 1 && (
         <p className="muted small-text">
-          Attempt {r.attempt}: an earlier worker stopped, and this one picked the run up from its last checkpoint.
+          This took a little longer than usual: it was interrupted and picked up where it left off.
         </p>
       )}
-      <p className="muted small-text">Most questions take 20–60 seconds. You can leave this page; the answer will be in History.</p>
+      <p className="muted small-text">Most questions take under a minute. You can leave this page; your answer will be waiting in History.</p>
     </Card>
   );
 }
@@ -169,7 +172,8 @@ function ReportView({ id, report }: { id: string; report: UseQueryResult<Report>
   if (report.isLoading) return <Card><Spinner label="Loading the report…" /></Card>;
   if (report.error) return <ErrorBox error={report.error} onRetry={() => report.refetch()} />;
   if (!report.data) return null;
-  const { body } = splitTitle(resolveFiles(report.data.markdown, report.data.files));
+  // The answer is already shown above the report, so its first paragraph is dropped here
+  const body = dropAnswer(splitTitle(resolveFiles(report.data.markdown, report.data.files)).body);
   return (
     <Card
       title="Report"
@@ -206,7 +210,7 @@ function ReportView({ id, report }: { id: string; report: UseQueryResult<Report>
 function Details({ r }: { r: RunDetail }) {
   const models = Object.entries(r.models ?? {});
   return (
-    <Card title="Run details" className="details">
+    <Card title="Run details (admin)" className="details">
       {r.breakdown?.share && Object.keys(r.breakdown.share).length > 0 && (
         <>
           <h3 className="sub-title">Where the time went</h3>
@@ -233,7 +237,7 @@ function Details({ r }: { r: RunDetail }) {
       )}
       {r.trace_url && (
         <a className="link" href={r.trace_url} target="_blank" rel="noreferrer noopener">
-          Open this run's trace (CloudWatch) ↗
+          Open this run's trace in CloudWatch <External />
         </a>
       )}
     </Card>

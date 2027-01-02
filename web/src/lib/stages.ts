@@ -9,13 +9,13 @@ export interface Step {
 }
 
 export const STEPS: Step[] = [
-  { key: "queued", label: "Queued", detail: "Waiting for a worker" },
-  { key: "classify", label: "Understanding", detail: "Checking the question against the data rules" },
-  { key: "retrieve", label: "Finding data", detail: "Picking the tables and definitions" },
-  { key: "plan", label: "Planning", detail: "Writing the steps of the analysis" },
-  { key: "analyze", label: "Analyzing", detail: "Writing code and running it in the sandbox" },
-  { key: "review", label: "Reviewing", detail: "Checking the result with rules and a second model" },
-  { key: "write", label: "Writing", detail: "Building the report and checking every number" },
+  { key: "queued", label: "Queued", detail: "Waiting to start" },
+  { key: "classify", label: "Understanding", detail: "Working out what you're asking" },
+  { key: "retrieve", label: "Finding data", detail: "Picking the right data" },
+  { key: "plan", label: "Planning", detail: "Deciding how to calculate it" },
+  { key: "analyze", label: "Calculating", detail: "Running the numbers" },
+  { key: "review", label: "Checking", detail: "Double-checking the result" },
+  { key: "write", label: "Writing up", detail: "Preparing your answer and report" },
 ];
 
 const ORDER = STEPS.map((s) => s.key);

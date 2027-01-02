@@ -463,3 +463,32 @@ Each entry: **what we did → what happened → the lesson.**
 - **Lesson:**
   - A reference in Terraform is also an ordering. Removing one to fix a problem can silently remove a dependency.
   - An environment that already has the resources can't test creating them. Prod's first apply was the only real test of "from nothing".
+
+### 4. A more professional look for the web app
+
+- **Asked:** the site looked "too AI-generated".
+- **Did:**
+  - **The generic patterns were:**
+    - a default bright blue
+    - pill-shaped chips and badges
+    - an uppercase "eyebrow" over a marketing headline
+    - numbered step cards
+    - coloured top borders on stat cards
+    - emoji and unicode glyphs
+  - **Redesigned as a data tool:**
+    - warm neutrals and one dark button style; the accent is kept for links
+    - 6 px corners, thin borders, no shadows, tabular figures
+    - status shown as a dot and a word; KPIs in one strip
+    - underlined text tabs, an SVG logo and icons
+    - the landing page shows a real answer laid out like the run page
+  - **Written for someone using it, not someone reviewing the build:**
+    - the wording talks about what you get (plain-English questions, checked numbers, the working shown), not agents, sandboxes or models
+    - run details (tokens, models, release, trace), data tables and formulas are shown to admins only
+    - no GitHub link on the site
+  - **The Cognito sign-in page** matches the site: the same colours, inputs and button, and an "Analyst Agents" logo (`aws_cognito_user_pool_ui_customization`). The classic hosted page allows only a fixed list of CSS classes and properties (no fonts, no layout), so it's close, not identical.
+  - Light and dark themes checked, and a phone-width layout.
+- **Found on the way:**
+  - "What can I ask?" printed the data's coverage as raw JSON. The dictionary stores it as an object, and the page expected a string.
+  - The run page showed the answer twice: in the answer box and as the report's first paragraph.
+  - The Ops table squeezed its columns on a phone; it now scrolls.
+- **Lesson:** look at every page before and after a visual change, with realistic data. Two of the three bugs only show on the rendered page.

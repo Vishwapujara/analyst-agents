@@ -10,6 +10,7 @@ import DataPage from "./pages/Data";
 import OpsPage from "./pages/Ops";
 import Landing from "./pages/Landing";
 import { Spinner } from "./components/ui";
+import { Logo, Moon, Sun } from "./components/icons";
 
 type Theme = "light" | "dark";
 
@@ -53,11 +54,10 @@ export default function App() {
   return (
     <div className="shell">
       <header className="topbar">
+        <div className="topbar-inner">
         <NavLink to="/" className="brand">
-          <span className="brand-mark" aria-hidden>
-            ◆
-          </span>
-          analyst-agents
+          <Logo />
+          Analyst Agents
           {config.env !== "prod" && <span className="env-tag">{config.env}</span>}
         </NavLink>
         {auth.isAuthenticated && (
@@ -72,7 +72,7 @@ export default function App() {
         )}
         <div className="topbar-right">
           <button className="icon-btn" onClick={toggleTheme} aria-label="Switch light or dark mode" title="Theme">
-            {theme === "dark" ? "☀" : "☾"}
+            {theme === "dark" ? <Sun /> : <Moon />}
           </button>
           {auth.isAuthenticated ? (
             <div className="user">
@@ -88,6 +88,7 @@ export default function App() {
               Sign in
             </button>
           )}
+        </div>
         </div>
       </header>
 
@@ -115,8 +116,8 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        Answers are computed from the Online Retail II dataset (UK online retailer, Dec 2009 – Dec 2011). Every
-        number in a report is checked against the computed result.
+        <span>Sales data from December 2009 to December 2011.</span>
+        <span>Every number is checked against the data before you see it.</span>
       </footer>
     </div>
   );
