@@ -16,6 +16,11 @@ export function splitTitle(markdown: string): { title: string | null; body: stri
   return m ? { title: m[1].trim(), body: markdown.slice(m[0].length) } : { title: null, body: markdown };
 }
 
+// Drop a leading "**Answer:** ..." paragraph (the page shows the answer on its own).
+export function dropAnswer(body: string): string {
+  return body.replace(/^\s*\*\*Answer:\*\*[^\n]*(\n|$)/, "").replace(/^\s+/, "");
+}
+
 export function download(filename: string, text: string): void {
   const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
   const a = document.createElement("a");

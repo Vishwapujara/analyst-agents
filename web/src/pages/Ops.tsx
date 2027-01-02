@@ -5,6 +5,7 @@ import { useApi } from "../lib/context";
 import { failed, type Ops } from "../lib/api";
 import { ago, number, seconds } from "../lib/format";
 import { BreakdownBar, Card, ErrorBox, Spinner, Stat, StatusBadge } from "../components/ui";
+import { External } from "../components/icons";
 
 function Unavailable({ what, error }: { what: string; error: string }) {
   return <p className="muted small-text">Couldn't read {what}: {error}</p>;
@@ -27,7 +28,7 @@ export default function OpsPage() {
           <p className="muted">
             Checked {ago(Date.parse(o.checked_at) / 1000)} · refreshes every 30 s ·{" "}
             <a className="link" href={o.links.dashboard} target="_blank" rel="noreferrer noopener">
-              CloudWatch dashboard ↗
+              CloudWatch dashboard <External />
             </a>
           </p>
         </div>
@@ -193,7 +194,7 @@ function Runs({ o, onlyProblems, setOnlyProblems }: { o: Ops; onlyProblems: bool
                 <td><StatusBadge status={r.finished ? r.status : "running"} /></td>
                 <td className="nowrap">{seconds(r.seconds)}</td>
                 <td className="nowrap">{number(r.tokens)}</td>
-                <td>{r.trace_url ? <a className="link" href={r.trace_url} target="_blank" rel="noreferrer noopener">↗</a> : ""}</td>
+                <td>{r.trace_url ? <a className="link" href={r.trace_url} target="_blank" rel="noreferrer noopener">View</a> : ""}</td>
               </tr>
             ))}
             {shown.length === 0 && (

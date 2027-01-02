@@ -12,7 +12,7 @@ const TAGS: Record<string, string> = {
   customers: "Customers",
   returns: "Returns",
   dates: "Time",
-  unanswerable: "Out of scope (try it)",
+  unanswerable: "Things it can't answer",
 };
 
 export default function AskPage() {
@@ -44,8 +44,8 @@ export default function AskPage() {
   return (
     <div className="page ask-page">
       <section className="ask-hero">
-        <h1>What do you want to know?</h1>
-        <p className="muted">Sales, customers, returns and trends for a UK online retailer, Dec 2009 – Dec 2011.</p>
+        <h1>Ask a question</h1>
+        <p className="muted">Sales, customers, products and returns, from December 2009 to December 2011.</p>
         <form className="ask-form" onSubmit={submit}>
           <textarea
             value={question}
@@ -53,7 +53,7 @@ export default function AskPage() {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) submit(e);
             }}
-            placeholder="e.g. Which 10 customers spent the most in 2011?"
+            placeholder="For example: which 10 customers spent the most in 2011?"
             rows={3}
             aria-label="Your question"
             autoFocus
@@ -75,28 +75,33 @@ export default function AskPage() {
       </section>
 
       <div className="ask-grid">
-        <Card title="Try one of these">
+        <Card title="Example questions">
           {catalog.isLoading && <p className="muted">Loading examples…</p>}
           {catalog.error && <ErrorBox error={catalog.error} onRetry={() => catalog.refetch()} />}
-          {catalog.data &&
-            Object.entries(TAGS).map(([tag, label]) =>
-              catalog.data.examples[tag]?.length ? (
-                <div key={tag} className="examples">
-                  <h3>{label}</h3>
-                  <div className="chips">
-                    {catalog.data.examples[tag].slice(0, 4).map((q) => (
-                      <button key={q} className="chip" onClick={() => setQuestion(q)}>
-                        {q}
-                      </button>
-                    ))}
+          {catalog.data && (
+            <div className="example-groups">
+              {Object.entries(TAGS).map(([tag, label]) =>
+                catalog.data.examples[tag]?.length ? (
+                  <div key={tag} className="examples">
+                    <h3>{label}</h3>
+                    <ul className="example-list">
+                      {catalog.data.examples[tag].slice(0, 4).map((q) => (
+                        <li key={q}>
+                          <button className="example" onClick={() => setQuestion(q)}>
+                            {q}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                </div>
-              ) : null,
-            )}
+                ) : null,
+              )}
+            </div>
+          )}
         </Card>
 
         <Card
-          title="Your recent questions"
+          title="Recent"
           actions={
             <Link to="/history" className="link">
               All

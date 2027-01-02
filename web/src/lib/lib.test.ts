@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "./config";
 import { ago, model, seconds } from "./format";
-import { resolveFiles, splitTitle } from "./report";
+import { dropAnswer, resolveFiles, splitTitle } from "./report";
 import { progress, stepStates } from "./stages";
 
 describe("config", () => {
@@ -46,6 +46,10 @@ describe("report", () => {
   it("separates the title (the question) from the body", () => {
     expect(splitTitle("# How many?\n\n**Answer:** 5")).toEqual({ title: "How many?", body: "\n**Answer:** 5" });
     expect(splitTitle("no title").title).toBeNull();
+  });
+  it("drops the answer paragraph the page already shows, and nothing else", () => {
+    expect(dropAnswer("\n**Answer:** 5 orders.\n\n## Result\n")).toBe("## Result\n");
+    expect(dropAnswer("## Result\n**Answer:** in a table")).toBe("## Result\n**Answer:** in a table");
   });
 });
 

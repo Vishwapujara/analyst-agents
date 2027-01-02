@@ -86,6 +86,15 @@ resource "aws_cognito_user_pool_domain" "this" {
   managed_login_version = 1 # the classic hosted UI: no branding resource needed
 }
 
+# The sign-in page's look, matched to the web app (the classic hosted UI allows
+# only a fixed set of CSS classes and properties, and a logo up to 100 KB).
+# No client_id: it applies to every app client of the pool.
+resource "aws_cognito_user_pool_ui_customization" "this" {
+  user_pool_id = aws_cognito_user_pool_domain.this.user_pool_id # the domain must exist first
+  css          = file("${path.module}/hosted-ui.css")
+  image_file   = filebase64("${path.module}/logo.png")
+}
+
 resource "aws_cognito_user_pool_client" "web" {
   name                                 = "${local.prefix}-web"
   user_pool_id                         = aws_cognito_user_pool.this.id

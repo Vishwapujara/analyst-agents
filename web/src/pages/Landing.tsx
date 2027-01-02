@@ -1,43 +1,78 @@
-const STEPS = [
-  ["Plan", "Rules and approved metric definitions turn your question into analysis steps."],
-  ["Compute", "A model writes pandas code; it runs in an isolated sandbox with no internet."],
-  ["Check", "Rule checks and a second model review the result before anyone sees it."],
-  ["Report", "You get the answer, a table, a chart, the method and the code, every number verified."],
+const POINTS = [
+  ["Ask in plain English", "“Which products were returned most?” or “How did sales change month by month in 2011?” No SQL, no spreadsheets."],
+  ["Numbers you can trust", "Every result is double-checked before you see it. If the data can't answer a question, you're told why."],
+  ["See how it was worked out", "Each answer comes with a table, a chart where it helps, the method and the assumptions."],
+];
+
+const SAMPLE = [
+  ["Gross sales", "£8,019,210.82"],
+  ["Returns", "£428,750.21"],
+  ["Net revenue", "£7,590,460.61"],
 ];
 
 export default function Landing({ onSignIn }: { onSignIn: () => void }) {
   return (
     <div className="landing">
-      <section className="hero">
-        <p className="eyebrow">AI data analyst · Online Retail II</p>
-        <h1>Ask a business question. Get a checked answer.</h1>
-        <p className="lead">
-          A team of agents plans the analysis, runs the code in a sandbox, reviews the result and writes a report,
-          in about half a minute.
-        </p>
-        <div className="hero-example">
-          <span className="muted">“What was total revenue in the UK in 2011?”</span>
-          <strong>£7,590,460.61 net: £8,019,210.82 gross sales minus £428,750.21 returns.</strong>
-        </div>
-        <button className="btn large" onClick={onSignIn}>
-          Sign in or create an account
-        </button>
-        <p className="muted small-text">
-          Free to try: 3 new questions a day per person. It runs on a free model tier, so the whole site has a daily
-          limit too. Repeated questions come from the cache and don't count.
-        </p>
-      </section>
-      <ol className="how">
-        {STEPS.map(([title, text], i) => (
+      <div className="landing-top">
+        <section className="hero">
+          <h1>Answers from your sales data, in plain English.</h1>
+          <p className="lead">
+            Ask about revenue, customers, products and returns, and get a clear answer in under a minute, with the
+            table and chart to back it up.
+          </p>
+          <div className="hero-actions">
+            <button className="btn large" onClick={onSignIn}>
+              Sign in
+            </button>
+            <button className="link" onClick={onSignIn}>
+              Create a free account
+            </button>
+          </div>
+          <p className="fine">Free accounts can ask 3 new questions a day. Questions asked before are free.</p>
+        </section>
+
+        <figure className="sample" aria-label="An example answer">
+          <div className="sample-head">
+            <span>Example</span>
+            <span className="num">answered in 21 seconds</span>
+          </div>
+          <div className="sample-body">
+            <p className="sample-q">What was total revenue in the UK in 2011?</p>
+            <p className="sample-a">
+              Net revenue in the United Kingdom in 2011 was <strong>£7,590,460.61</strong>.
+            </p>
+            <table>
+              <thead>
+                <tr>
+                  <th>Measure</th>
+                  <th align="right">United Kingdom, 2011</th>
+                </tr>
+              </thead>
+              <tbody>
+                {SAMPLE.map(([k, v]) => (
+                  <tr key={k}>
+                    <td>{k}</td>
+                    <td align="right">{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <ul className="sample-checks">
+              <li><span className="check">✓</span> Net revenue = gross sales − returns</li>
+              <li><span className="check">✓</span> Only UK orders from 2011 are counted</li>
+            </ul>
+          </div>
+        </figure>
+      </div>
+
+      <ul className="how">
+        {POINTS.map(([title, text]) => (
           <li key={title}>
-            <span className="how-n">{i + 1}</span>
-            <div>
-              <strong>{title}</strong>
-              <p>{text}</p>
-            </div>
+            <strong>{title}</strong>
+            <p>{text}</p>
           </li>
         ))}
-      </ol>
+      </ul>
     </div>
   );
 }
